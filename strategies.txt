@@ -1,0 +1,24 @@
+#VERSION 2.4
+# Формат: имя|описание|параметры для HTTPS|параметры для QUIC (необязательно)
+# Обновлено по отчету 17.12.2026 05:42: все 15 стратегий дают 8 из 8, сбоев 0.
+# Порядок - по скорости из пункта 13 (быстрые сверху), автоподбор пробует их в этом порядке.
+# hostfakesplit перенесена в конец: работает, но почти в 2 раза медленнее остальных.
+
+# --- Основные (8 из 8, по скорости) ---
+seqovl_fake_sniext|Наложение + разрез у адреса сайта (8 из 8, ~245 мс)|--dpi-desync=fake,multisplit --dpi-desync-split-seqovl=681 --dpi-desync-split-pos=1,sniext+1 --dpi-desync-fooling=badseq --dpi-desync-repeats=8 --dpi-desync-split-seqovl-pattern="{BIN}tls_clienthello_www_google_com.bin" --dpi-desync-fake-tls="{BIN}tls_clienthello_www_google_com.bin"
+seqovl_fake|Наложение + подделка (8 из 8, ~249 мс)|--dpi-desync=fake,multisplit --dpi-desync-split-seqovl=681 --dpi-desync-split-pos=1 --dpi-desync-fooling=badseq --dpi-desync-repeats=8 --dpi-desync-split-seqovl-pattern="{BIN}tls_clienthello_www_google_com.bin" --dpi-desync-fake-tls="{BIN}tls_clienthello_www_google_com.bin"
+heavy_combo|Самая тяжелая (8 из 8, ~251 мс)|--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,sniext+1,host+1,midsld,endhost-1 --dpi-desync-fooling=badseq,md5sig --dpi-desync-repeats=11 --dpi-desync-fake-tls="{BIN}tls_clienthello_www_google_com.bin" --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com
+fake_md5|Подделка с двойной меткой (8 из 8, ~253 мс)|--dpi-desync=fake,multidisorder --dpi-desync-split-pos=midsld --dpi-desync-repeats=8 --dpi-desync-fooling=md5sig,badseq --dpi-desync-fake-tls="{BIN}tls_clienthello_www_google_com.bin"
+fake_autottl_md5|Подделка с автоподбором TTL (8 из 8, ~253 мс)|--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-fooling=md5sig --dpi-desync-repeats=6 --dpi-desync-fake-tls="{BIN}tls_clienthello_www_google_com.bin"
+fake_split|Подделка + разрез (8 из 8, ~253 мс)|--dpi-desync=fake,multisplit --dpi-desync-split-pos=1 --dpi-desync-autottl=2 --dpi-desync-fooling=badseq --dpi-desync-repeats=6 --dpi-desync-fake-tls="{BIN}tls_clienthello_www_google_com.bin"
+seqovl_fake_mod|Наложение + случайная подделка (8 из 8, ~253 мс)|--dpi-desync=fake,multisplit --dpi-desync-split-seqovl=681 --dpi-desync-split-pos=1 --dpi-desync-fooling=badseq --dpi-desync-repeats=8 --dpi-desync-split-seqovl-pattern="{BIN}tls_clienthello_www_google_com.bin" --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com
+seqovl568_fake|Короткое наложение + подделка (8 из 8, ~257 мс)|--dpi-desync=fake,multisplit --dpi-desync-split-seqovl=568 --dpi-desync-split-pos=1 --dpi-desync-fooling=badseq --dpi-desync-repeats=8 --dpi-desync-split-seqovl-pattern="{BIN}tls_clienthello_www_google_com.bin" --dpi-desync-fake-tls="{BIN}tls_clienthello_www_google_com.bin"
+seqovl_fake_md5|Наложение + метка md5 (8 из 8, ~257 мс)|--dpi-desync=fake,multisplit --dpi-desync-split-seqovl=681 --dpi-desync-split-pos=1 --dpi-desync-fooling=md5sig --dpi-desync-repeats=8 --dpi-desync-split-seqovl-pattern="{BIN}tls_clienthello_www_google_com.bin" --dpi-desync-fake-tls="{BIN}tls_clienthello_www_google_com.bin"
+fake_sni_mod_md5|Подделка под google.com, двойная метка (8 из 8, ~258 мс)|--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-fooling=badseq,md5sig --dpi-desync-repeats=11 --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com
+seqovl_fake_ts|Наложение + метка ts (8 из 8, ~259 мс)|--dpi-desync=fake,multisplit --dpi-desync-split-seqovl=681 --dpi-desync-split-pos=1 --dpi-desync-fooling=ts --dpi-desync-repeats=8 --dpi-desync-split-seqovl-pattern="{BIN}tls_clienthello_www_google_com.bin" --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com
+hostfakesplit_md5|Подмена адреса с меткой md5 (8 из 8, ~266 мс)|--dpi-desync=fake,hostfakesplit --dpi-desync-hostfakesplit-mod=host=www.google.com --dpi-desync-fooling=md5sig --dpi-desync-repeats=8 --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com
+fake_sni_mod|Подделка под google.com (8 из 8, ~271 мс)|--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-fooling=badseq --dpi-desync-repeats=11 --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com
+seqovl_fake_mid|Наложение + разрез в середине адреса (8 из 8, ~279 мс)|--dpi-desync=fake,multisplit --dpi-desync-split-seqovl=681 --dpi-desync-split-pos=1,midsld --dpi-desync-fooling=badseq --dpi-desync-repeats=8 --dpi-desync-split-seqovl-pattern="{BIN}tls_clienthello_www_google_com.bin" --dpi-desync-fake-tls="{BIN}tls_clienthello_www_google_com.bin"
+
+# --- Запасная (работает, но медленная) ---
+hostfakesplit|Подмена адреса, медленная, запасная (8 из 8, ~482 мс)|--dpi-desync=fake,hostfakesplit --dpi-desync-hostfakesplit-mod=host=www.google.com --dpi-desync-fooling=badseq --dpi-desync-repeats=8 --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com
