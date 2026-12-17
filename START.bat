@@ -19,12 +19,12 @@ exit /b
 #>
 
 # =====================================================================
-#   PRORYV 2.6 - основная программа
+#   PRORYV 2.6.1 - основная программа
 # =====================================================================
 $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
-try { $Host.UI.RawUI.WindowTitle = 'PRORYV 2.6' } catch {}
+try { $Host.UI.RawUI.WindowTitle = 'PRORYV 2.6.1' } catch {}
 
 if ($env:PRORYV_ROOT) { $Root = $env:PRORYV_ROOT.TrimEnd('\') } else { $Root = (Get-Location).Path.TrimEnd('\') }
 # Короткий путь для winws: без пробелов и русских букв (если Windows его поддерживает на этом диске)
@@ -198,10 +198,9 @@ function Build-Args($st) {
     $hlList = '--hostlist="' + $WListGen + '" --hostlist-exclude="' + $WListExc + '"'
     if ((Get-Mode) -eq 'all') { $hlTcp = '--hostlist-exclude="' + $WListExc + '"' } else { $hlTcp = $hlList }
     $parts = @(
-        '--wf-tcp=80,443,2053,2083,2087,2096,8443 --wf-udp=443,19294-19344,50000-50100',
+        '--wf-tcp=80,443,2053,2083,2087,2096,8443 --wf-udp=443,19294-19344,50000-65535',
         "--filter-udp=443 $hlList $quic --new",
-        '--filter-udp=19294-19344,50000-50100 --filter-l7=discord,stun --dpi-desync=fake --dpi-desync-repeats=6 --new',
-        "--filter-tcp=2053,2083,2087,2096,8443 --hostlist-domains=discord.media $tcp --new",
+'--filter-udp=19294-19344,50000-65535 --filter-l7=discord,stun --dpi-desync=fake --dpi-desync-repeats=6 --new',        "--filter-tcp=2053,2083,2087,2096,8443 --hostlist-domains=discord.media $tcp --new",
         "--filter-tcp=80 $hlTcp --dpi-desync=fake,multisplit --dpi-desync-autottl=2 --dpi-desync-fooling=md5sig --new",
         "--filter-tcp=443 $hlTcp $tcp"
     )
@@ -312,7 +311,7 @@ function Test-Tcp($hn) {
 function Show-Header {
     Clear-Host
     W ''
-    W '   PRORYV 2.6  -  обход блокировок' 'Cyan'
+    W '   PRORYV 2.6.1  -  обход блокировок' 'Cyan'
     W ("   версия стратегий: " + (Get-Version) + "   папка: " + $Root) 'DarkGray'
     Line
     WN '   Компоненты:  '
@@ -576,7 +575,7 @@ if (-not $c.Ok) { $c = @(Invoke-Checks @([pscustomobject]@{ Id = 'CTRL'; Name = 
         $i++
         WN ('  {0,2}. {1,-17} ' -f $i, $st.Name) 'White'
         if (-not (Start-Bypass $st -Test)) {
-            W 'не запустилась (ваш winws ее не поддерживает)' 'DarkRed'
+            W 'не запустилась (winws не запустился - если так у всех, откройте пункт 11 и окно winws покажет причину)' 'DarkRed'
             $results += [pscustomobject]@{ Idx = $i; Name = $st.Name; Ok = -1; Tot = $tests.Count; Tags = 'error' }
             continue
         }
@@ -871,7 +870,7 @@ if ((Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Obje
     $os2 = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
     $rs = @(Invoke-Checks @(Get-Tests))
     $rep = @()
-    $rep += 'PRORYV 2.6 - отчет'
+    $rep += 'PRORYV 2.6.1 - отчет'
     $rep += "Версия стратегий: $(Get-Version)"
     $rep += "Дата: $(Get-Date -Format 'dd.MM.yyyy HH:mm')"
     $rep += "Windows: $($os2.Caption) $($os2.Version)"
