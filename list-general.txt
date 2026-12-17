@@ -1,0 +1,134 @@
+# ===== PRORYV - сайты, для которых включается обход =====
+# Один домен на строку. Поддомены подхватываются сами.
+# НЕ добавляйте сюда ChatGPT, Spotify, Netflix и подобные: они сами
+# не пускают пользователей из России, и тут поможет только VPN.
+
+# --- YouTube ---
+youtube.com
+youtu.be
+yt.be
+youtube-nocookie.com
+youtubekids.com
+withyoutube.com
+youtube.googleapis.com
+youtubei.googleapis.com
+youtubeembeddedplayer.googleapis.com
+youtube-ui.l.google.com
+wide-youtube.l.google.com
+googlevideo.com
+ytimg.com
+ggpht.com
+yt3.googleusercontent.com
+yt4.googleusercontent.com
+jnn-pa.googleapis.com
+
+# --- Discord ---
+discord.com
+discord.gg
+discord.co
+discord.app
+discord.new
+discord.media
+discord.store
+discord.tools
+discord.design
+discord.dev
+discord.gift
+discord.gifts
+discord.li
+discordapp.com
+discordapp.net
+discordapp.io
+discordcdn.com
+discordstatus.com
+discordactivities.com
+discord-activities.com
+discordsays.com
+discordmerch.com
+discordpartygames.com
+dis.gd
+discord-attachments-uploads-prd.storage.googleapis.com
+
+# --- X (Twitter) ---
+x.com
+twitter.com
+twimg.com
+t.co
+pscp.tv
+periscope.tv
+
+# --- Instagram, Facebook, Threads ---
+instagram.com
+cdninstagram.com
+ig.me
+facebook.com
+facebook.net
+fb.com
+fb.me
+fbcdn.net
+fbsbx.com
+messenger.com
+m.me
+threads.net
+threads.com
+
+# --- LinkedIn ---
+linkedin.com
+licdn.com
+lnkd.in
+
+# --- Мессенджеры ---
+signal.org
+signal.art
+whispersystems.org
+viber.com
+
+# --- VPN и приватность (сайты для скачивания) ---
+torproject.org
+proton.me
+protonmail.com
+protonvpn.com
+tuta.com
+tutanota.com
+psiphon.ca
+psiphon3.com
+mullvad.net
+amnezia.org
+getoutline.org
+windscribe.com
+nordvpn.com
+expressvpn.com
+surfshark.com
+hide.me
+privateinternetaccess.com
+
+# --- Видео, блоги, новости ---
+rumble.com
+medium.com
+patreon.com
+bbc.com
+bbc.co.uk
+dw.com
+euronews.com
+
+# --- Торренты и библиотеки ---
+rutracker.org
+rutracker.net
+rutracker.cc
+rutor.info
+rutor.org
+nnmclub.to
+nnm-club.me
+1337x.to
+thepiratebay.org
+flibusta.is
+flibusta.site
+libgen.is
+libgen.rs
+archive.org
+
+# --- Технические ---
+cloudflare-ech.com
+encryptedsni.com
+
+# --- Ваши сайты (дописывайте ниже) ---
