@@ -558,6 +558,7 @@ function Do-AutoTest {
     Stop-Bypass
     W '  Шаг 1. Работает ли интернет вообще:' 'White'
     $c = @(Invoke-Checks @([pscustomobject]@{ Id = 'CTRL'; Name = 'ya.ru (контроль)'; Url = 'https://ya.ru/'; Min = 1000 }))[0]
+if (-not $c.Ok) { $c = @(Invoke-Checks @([pscustomobject]@{ Id = 'CTRL'; Name = 'microsoft.com (контроль)'; Url = 'https://www.microsoft.com/'; Min = 1000 }))[0] }
     Show-Check $c
     if (-not $c.Ok) { W ''; W '  ya.ru не открывается - проблема с интернетом, а не с блокировками.' 'Red'; Pause-Menu; return }
 
@@ -745,7 +746,7 @@ function Do-CheckSite {
     W ''
     try { [void][Net.Dns]::GetHostAddresses($hn) } catch {
         W "  [ НЕТ ] Адрес $hn не найден (ошибка DNS)." 'Red'
-        W '  Проверьте написание. Если адрес верный - провайдер подменяет DNS: включите Безопасный DNS (см. памятку).' 'Yellow'
+        W '  Проверьте написание. Если адрес верный - провайдер подменяет DNS: выключите в браузере Безопасный DNS, а в Windows поставьте DNS 1.1.1.1 с шифрованием (см. памятку).' 'Yellow'
         Pause-Menu; return
     }
     $t = [pscustomobject]@{ Id = 'SITE'; Name = $hn; Url = $u.AbsoluteUri; Min = 1 }
@@ -754,7 +755,7 @@ function Do-CheckSite {
     W ''
     if ($r.Ok) {
         W '  Сайт открывается.' 'Green'
-        W '  Если в браузере не открывается - отключите в нем QUIC и включите Безопасный DNS (см. памятку).' 'DarkGray'
+        W '  Если в браузере не открывается - отключите в нем QUIC и выключите в браузере Безопасный DNS, а в Windows поставьте DNS 1.1.1.1 с шифрованием (см. памятку).' 'DarkGray'
         Pause-Menu; return
     }
     if (-not (Test-Tcp $hn)) {
@@ -827,6 +828,7 @@ function Do-Diag {
     $os = [Environment]::OSVersion.Version
     if ($os.Build -ge 17134) { W "   [ OK ] Windows, сборка $($os.Build)" 'Green' } else { W "   [ !! ] Слишком старая Windows (сборка $($os.Build))" 'Red'; $bad++ }
     if ([Environment]::Is64BitOperatingSystem) { W '   [ OK ] 64-битная система' 'Green' } else { W '   [ !! ] 32-битная Windows не поддерживается' 'Red'; $bad++ }
+if ((Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1).Architecture -eq 12) { W '   [ !! ] Процессор ARM (Snapdragon): драйвер WinDivert на нем не работает, нужен VPN' 'Red'; $bad++ }
     if ($Root -match '[%!]') { W "   [ !! ] В названии папки есть символ % или ! - переименуйте папку: $Root" 'Red'; $bad++ }
     elseif ($WRoot -ne $Root) { W "   [ OK ] Путь к папке: $Root" 'Green'; W "          для winws используется короткий путь: $WRoot" 'DarkGray' }
     elseif ($Root -match '[^\x00-\x7F]') {
