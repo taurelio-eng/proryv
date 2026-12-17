@@ -5,35 +5,46 @@ reg add HKCU\Console /v FaceName /t REG_SZ /d "Consolas" /f >nul 2>&1
 reg add HKCU\Console /v FontFamily /t REG_DWORD /d 54 /f >nul 2>&1
 title Proryv
 cd /d "%~dp0"
+set "PRORYV_ROOT=%~dp0"
+set "PRORYV_SELF=%~f0"
 net session >nul 2>&1
 if errorlevel 1 (
     echo Requesting administrator rights...
-    powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+    powershell -NoProfile -Command "Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /c ' + [char]34 + [char]34 + $env:PRORYV_SELF + [char]34 + [char]34) -Verb RunAs"
     exit /b
 )
-set "PRORYV_ROOT=%~dp0"
-set "PRORYV_SELF=%~f0"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "iex ([IO.File]::ReadAllText($env:PRORYV_SELF, [Text.Encoding]::UTF8))"
 if errorlevel 1 pause
 exit /b
 #>
 
 # =====================================================================
-#   PRORYV 2.5 - основная программа
+#   PRORYV 2.6 - основная программа
 # =====================================================================
 $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
-try { $Host.UI.RawUI.WindowTitle = 'PRORYV 2.5' } catch {}
+try { $Host.UI.RawUI.WindowTitle = 'PRORYV 2.6' } catch {}
 
-if ($env:PRORYV_ROOT) { $Root = $env:PRORYV_ROOT.TrimEnd('\') } else { $Root = (Get-Location).Path }
+if ($env:PRORYV_ROOT) { $Root = $env:PRORYV_ROOT.TrimEnd('\') } else { $Root = (Get-Location).Path.TrimEnd('\') }
+# Короткий путь для winws: без пробелов и русских букв (если Windows его поддерживает на этом диске)
+$WRoot = $Root
+if ($Root -match '[^\x21-\x7E]' -and $Root -notmatch '^[A-Za-z]:$') {
+    try {
+        $sp = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($Root).ShortPath
+        if ($sp -and $sp -notmatch '[^\x21-\x7E]') { $WRoot = $sp.TrimEnd('\') }
+    } catch {}
+}
 $Bin        = Join-Path $Root 'bin'
-$BinS       = $Bin + '\'
+$WBin       = Join-Path $WRoot 'bin'
+$BinS       = $WBin + '\'
 $Winws      = Join-Path $Bin 'winws.exe'
 $ListsDir   = Join-Path $Root 'lists'
 $CfgDir     = Join-Path $Root 'config'
 $ListGen    = Join-Path $ListsDir 'list-general.txt'
 $ListExc    = Join-Path $ListsDir 'list-exclude.txt'
+$WListGen   = Join-Path $WRoot 'lists\list-general.txt'
+$WListExc   = Join-Path $WRoot 'lists\list-exclude.txt'
 $TestsFile  = Join-Path $ListsDir 'tests.txt'
 $StratFile  = Join-Path $Root 'strategies.txt'
 $ModeFile   = Join-Path $CfgDir 'mode.txt'
@@ -79,19 +90,19 @@ function Show-Bar([int]$ok, [int]$tot) {
 
 # ------------------------- файлы и данные -------------------------
 function Read-Lines($path) {
-    if (-not (Test-Path $path)) { return }
-    Get-Content -Path $path -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    Get-Content -LiteralPath $path -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
 }
 function Get-FirstLine($path) {
-    if (Test-Path $path) {
-        $v = Get-Content -Path $path -TotalCount 1 -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $path) {
+        $v = Get-Content -LiteralPath $path -TotalCount 1 -ErrorAction SilentlyContinue
         if ($v) { return "$v".Trim() }
     }
     return ''
 }
 function Add-LineTo($path, $text) {
     $prefix = ''
-    if (Test-Path $path) {
+    if (Test-Path -LiteralPath $path) {
         $raw = [IO.File]::ReadAllText($path)
         if ($raw.Length -gt 0 -and -not $raw.EndsWith("`n")) { $prefix = "`r`n" }
     }
@@ -114,15 +125,15 @@ function Get-Tests {
     }
 }
 function Get-Version {
-    if (Test-Path $StratFile) {
-        $m = Select-String -Path $StratFile -Pattern '^#VERSION\s+(\S+)' | Select-Object -First 1
+    if (Test-Path -LiteralPath $StratFile) {
+        $m = Select-String -LiteralPath $StratFile -Pattern '^#VERSION\s+(\S+)' | Select-Object -First 1
         if ($m) { return $m.Matches[0].Groups[1].Value }
     }
     return '?'
 }
 function Get-Mode { if ((Get-FirstLine $ModeFile) -eq 'all') { 'all' } else { 'list' } }
 function Test-Installed {
-    foreach ($f in $Need) { if (-not (Test-Path (Join-Path $Bin $f))) { return $false } }
+    foreach ($f in $Need) { if (-not (Test-Path -LiteralPath (Join-Path $Bin $f))) { return $false } }
     return $true
 }
 function Get-AutoTask { Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue }
@@ -145,7 +156,7 @@ function Get-Results {
 }
 function Save-Results($results) {
     $lines = $results | ForEach-Object { "$($_.Name)|$($_.Ok)|$($_.Tot)|$($_.Tags)" }
-    Set-Content -Path $ResFile -Value $lines -Encoding UTF8
+    Set-Content -LiteralPath $ResFile -Value $lines -Encoding UTF8
 }
 function Test-InList($hn, $path) {
     foreach ($d in (Read-Lines $path)) {
@@ -155,12 +166,17 @@ function Test-InList($hn, $path) {
     return $false
 }
 function Write-Log($t) {
-    Add-Content -Path $LogFile -Value ("{0}  {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm'), $t) -Encoding UTF8
+    Add-Content -LiteralPath $LogFile -Value ("{0}  {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm'), $t) -Encoding UTF8
+}
+function Test-PathIn($text, $dirs) {
+    $s = "$text".ToLower()
+    foreach ($d in @($dirs)) { if ($d -and $s.Contains("$d".ToLower())) { return $true } }
+    return $false
 }
 
 # ------------------------- процессы winws -------------------------
 function Get-Winws { @(Get-CimInstance Win32_Process -Filter "Name='winws.exe'" -ErrorAction SilentlyContinue) }
-function Test-Ours($p) { ("$($p.ExecutablePath)" -eq $Winws) -or ("$($p.CommandLine)" -like "*$Winws*") }
+function Test-Ours($p) { ("$($p.ExecutablePath)" -eq $Winws) -or (Test-PathIn $p.CommandLine @($Winws, (Join-Path $WBin 'winws.exe'))) }
 function Test-Running { @(Get-Winws | Where-Object { Test-Ours $_ }).Count -gt 0 }
 function Get-QuickForeign {
     $out = @()
@@ -179,8 +195,8 @@ function Build-Args($st) {
     $tcp = $st.Tcp.Replace('{BIN}', $BinS)
     if ($st.Quic) { $quic = $st.Quic.Replace('{BIN}', $BinS) }
     else { $quic = '--dpi-desync=fake --dpi-desync-repeats=6 --dpi-desync-fake-quic="' + $BinS + 'quic_initial_www_google_com.bin"' }
-    $hlList = '--hostlist="' + $ListGen + '" --hostlist-exclude="' + $ListExc + '"'
-    if ((Get-Mode) -eq 'all') { $hlTcp = '--hostlist-exclude="' + $ListExc + '"' } else { $hlTcp = $hlList }
+    $hlList = '--hostlist="' + $WListGen + '" --hostlist-exclude="' + $WListExc + '"'
+    if ((Get-Mode) -eq 'all') { $hlTcp = '--hostlist-exclude="' + $WListExc + '"' } else { $hlTcp = $hlList }
     $parts = @(
         '--wf-tcp=80,443,2053,2083,2087,2096,8443 --wf-udp=443,19294-19344,50000-50100',
         "--filter-udp=443 $hlList $quic --new",
@@ -197,11 +213,11 @@ function Stop-Bypass {
     foreach ($p in (Get-Winws)) { if (Test-Ours $p) { & taskkill.exe /F /PID $p.ProcessId 2>&1 | Out-Null } }
     $n = 0
     while ((Test-Running) -and $n -lt 10) { Start-Sleep -Milliseconds 300; $n++ }
-    Remove-Item $CurFile -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $CurFile -ErrorAction SilentlyContinue
 }
 function Set-Autostart($st) {
     try {
-        $action    = New-ScheduledTaskAction -Execute $Winws -Argument (Build-Args $st) -WorkingDirectory $Bin
+        $action    = New-ScheduledTaskAction -Execute $Winws -Argument (Build-Args $st) -WorkingDirectory $WBin
         $trigger   = New-ScheduledTaskTrigger -AtStartup
         $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
         $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
@@ -211,13 +227,13 @@ function Set-Autostart($st) {
 }
 function Start-Bypass($st, [switch]$Test) {
     Stop-Bypass
-    try { $p = Start-Process -FilePath $Winws -ArgumentList (Build-Args $st) -WorkingDirectory $Bin -WindowStyle Hidden -PassThru -ErrorAction Stop }
+    try { $p = Start-Process -FilePath $Winws -ArgumentList (Build-Args $st) -WorkingDirectory $WBin -WindowStyle Hidden -PassThru -ErrorAction Stop }
     catch { return $false }
     Start-Sleep -Seconds 3
     if ($p.HasExited) { return $false }
     if (-not $Test) {
-        Set-Content -Path $CurFile -Value $st.Name
-        Set-Content -Path $LastFile -Value $st.Name
+        Set-Content -LiteralPath $CurFile -Value $st.Name
+        Set-Content -LiteralPath $LastFile -Value $st.Name
         if (Get-AutoTask) { [void](Set-Autostart $st) }
     }
     return $true
@@ -246,7 +262,7 @@ function Invoke-Checks($tests) {
     foreach ($t in @($tests)) {
         $i++
         $out = Join-Path $dir "c$i.txt"
-        Remove-Item $out -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $out -ErrorAction SilentlyContinue
         $a = '-s -L -A "Mozilla/5.0" --ssl-no-revoke --max-time 8 -o NUL -w "%{http_code} %{size_download} %{time_total}" "' + $t.Url + '"'
         $rv = ''
         try { $tu = [Uri]$t.Url; $uh = $tu.Host.ToLower() } catch { $uh = '' }
@@ -262,7 +278,7 @@ function Invoke-Checks($tests) {
     foreach ($j in $jobs) {
         if (-not $j.P.WaitForExit(15000)) { try { $j.P.Kill() } catch {} }
         $raw = ''
-        if (Test-Path $j.Out) { $raw = "$(Get-Content $j.Out -Raw)".Trim() }
+        if (Test-Path -LiteralPath $j.Out) { $raw = "$(Get-Content -LiteralPath $j.Out -Raw)".Trim() }
         $parts = $raw.Split(' ')
         $code = '000'; $size = 0; $time = 0.0
         if ($parts.Count -ge 3) {
@@ -296,8 +312,8 @@ function Test-Tcp($hn) {
 function Show-Header {
     Clear-Host
     W ''
-    W '   PRORYV 2.5  -  обход блокировок' 'Cyan'
-    W ("   версия стратегий: " + (Get-Version)) 'DarkGray'
+    W '   PRORYV 2.6  -  обход блокировок' 'Cyan'
+    W ("   версия стратегий: " + (Get-Version) + "   папка: " + $Root) 'DarkGray'
     Line
     WN '   Компоненты:  '
     if (Test-Installed) { W '[ OK ]' 'Green' } else { W '[ НЕ СКАЧАНЫ ]  - выберите пункт 10' 'Red' }
@@ -308,7 +324,7 @@ function Show-Header {
     if ((Get-Mode) -eq 'all') { W 'все сайты, кроме исключений' 'Yellow' } else { W 'только сайты из списка' 'White' }
     WN '   Автозапуск:  '
     if (Get-AutoTask) { W 'включен' 'Green' } else { W 'выключен' 'DarkGray' }
-    if (Test-Path $PauseFile) { W '   [ ПАУЗА ] Все остановлено для замены файлов - пункт 14 включит обратно' 'Yellow' }
+    if (Test-Path -LiteralPath $PauseFile) { W '   [ ПАУЗА ] Все остановлено для замены файлов - пункт 14 включит обратно' 'Yellow' }
     $f = @(Get-QuickForeign)
     if ($f.Count) { WN '   Помехи:      '; W ("[!] " + ($f -join ', ') + '  - выберите пункт 6') 'Red' }
     Line
@@ -363,11 +379,11 @@ function Do-Download {
         $c = @($all | Where-Object { $_.Name -eq $f })
         $pick = $c | Where-Object { $_.FullName -match '\\zapret-winws\\' } | Select-Object -First 1
         if (-not $pick) { $pick = $c | Select-Object -First 1 }
-        if ($pick) { Copy-Item -Path $pick.FullName -Destination (Join-Path $Bin $f) -Force -ErrorAction SilentlyContinue }
+        if ($pick) { Copy-Item -LiteralPath $pick.FullName -Destination (Join-Path $Bin $f) -Force -ErrorAction SilentlyContinue }
     }
     try { Remove-MpPreference -ExclusionPath $tmp -ErrorAction Stop } catch {}
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    $miss = @($Need | Where-Object { -not (Test-Path (Join-Path $Bin $_)) })
+    $miss = @($Need | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Bin $_)) })
     if ($miss.Count) {
         W ("  [ ОШИБКА ] Не хватает файлов: " + ($miss -join ', ')) 'Red'
         W "  Скорее всего их удалил антивирус. Добавьте папку $Root в исключения и повторите пункт 10." 'Yellow'
@@ -386,9 +402,9 @@ function Ensure-Installed {
 }
 function Ensure-Defender {
     $flag = Join-Path $CfgDir 'defender.txt'
-    if (Test-Path $flag) { return }
+    if ((Get-FirstLine $flag) -eq $Root) { return }
     try { $pref = Get-MpPreference -ErrorAction Stop } catch { return }
-    if (@($pref.ExclusionPath) -contains $Root) { Set-Content $flag 'ok'; return }
+    if (@($pref.ExclusionPath) -contains $Root) { Set-Content -LiteralPath $flag $Root; return }
     Clear-Host
     W ''; W '  ВАЖНО: Защитник Windows' 'Yellow'; Line
     W '  Драйвер WinDivert, без которого обход не работает, Защитник часто' 'White'
@@ -400,7 +416,47 @@ function Ensure-Defender {
         try { Add-MpPreference -ExclusionPath $Root -ErrorAction Stop; W '  [ OK ] Папка добавлена в исключения.' 'Green' }
         catch { W '  [ ОШИБКА ] Не получилось. Добавьте вручную: Безопасность Windows - Защита от вирусов - Управление настройками - Исключения.' 'Red' }
     }
-    Set-Content $flag 'asked'
+    Set-Content -LiteralPath $flag $Root
+    Pause-Menu
+}
+
+# ------------------------- перенос папки -------------------------
+function Sync-Location {
+    $tk = Get-AutoTask
+    if (-not $tk -or (Test-Path -LiteralPath $PauseFile)) { return }
+    $old = "$(@($tk.Actions)[0].Execute)".Trim().Trim('"')
+    if (-not $old -or $old -eq $Winws) { return }
+    Clear-Host
+    W ''; W '  ПАПКА PRORYV ПЕРЕМЕЩЕНА ИЛИ ПЕРЕИМЕНОВАНА' 'Yellow'; Line
+    W "  Автозапуск сейчас запускает:  $old" 'White'
+    W "  А эта программа находится в:  $Root" 'White'
+    W ''
+    if (-not (Ask-YN 'Перенести автозапуск и обход в эту папку')) {
+        W '  Оставляю как есть. Автозапуск продолжит работать из старого места.' 'DarkGray'
+        Pause-Menu; return
+    }
+    $oldRun = $false
+    foreach ($p in (Get-Winws)) {
+        if ("$($p.ExecutablePath)" -eq $old) { & taskkill.exe /F /PID $p.ProcessId 2>&1 | Out-Null; $oldRun = $true }
+    }
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Out-Null
+    Start-Sleep -Seconds 1
+    & sc.exe stop WinDivert 2>&1 | Out-Null
+    & sc.exe delete WinDivert 2>&1 | Out-Null
+    if ($oldRun) { W '   [ OK ] Старый winws остановлен' 'Green' }
+    $st = Get-LastStrategy
+    if (-not $st) {
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+        W '   [ !! ] Стратегия не выбрана, автозапуск выключен. Пункт 4, потом пункт 9.' 'Yellow'
+        Pause-Menu; return
+    }
+    if (Set-Autostart $st) { W "   [ OK ] Автозапуск теперь из этой папки ($($st.Name))" 'Green' }
+    else { W '   [ ОШИБКА ] Не удалось обновить автозапуск - пункт 9' 'Red' }
+    if (-not (Test-Installed)) { W '   [ !! ] В этой папке нет компонентов - выберите пункт 10' 'Yellow' }
+    elseif ($oldRun) {
+        if (Start-Bypass $st) { W '   [ OK ] Обход снова работает' 'Green' } else { W '   [ ОШИБКА ] winws не запустился - пункт 11' 'Red' }
+    }
+    W '  Старую папку можно удалить, если она еще осталась.' 'DarkGray'
     Pause-Menu
 }
 
@@ -584,7 +640,7 @@ function Find-Conflicts {
         }
     }
     foreach ($d in @(Get-CimInstance Win32_SystemDriver -ErrorAction SilentlyContinue)) {
-        if ($d.Name -match '^(WinDivert|Monkey)' -and "$($d.PathName)" -notlike "*$Bin*") {
+        if ($d.Name -match '^(WinDivert|Monkey)' -and -not (Test-PathIn $d.PathName @($Bin, $WBin))) {
             [void]$L.Add([pscustomobject]@{ Kind = 'driver'; Level = 'red'; Title = "Драйвер WinDivert от другой программы: $($d.PathName)"; Data = $d.Name })
         }
     }
@@ -616,7 +672,7 @@ function Find-Conflicts {
 }
 function Fix-Hosts($path) {
     $bak = Join-Path $CfgDir ('hosts-backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
-    Copy-Item $path $bak -Force -ErrorAction Stop
+    Copy-Item -LiteralPath $path -Destination $bak -Force -ErrorAction Stop
     $new = foreach ($l in [IO.File]::ReadAllLines($path)) {
         if ($l -notmatch '^\s*#' -and $l -match '^(?!.*Proryv).*(youtube|googlevideo|ytimg|ggpht|discord)') { '# [Proryv] ' + $l } else { $l }
     }
@@ -731,9 +787,9 @@ function Do-CheckSite {
 # ------------------------- режим и автозапуск -------------------------
 function Do-Mode {
     W ''
-    if ((Get-Mode) -eq 'all') { Set-Content $ModeFile 'list'; W '  Режим: только сайты из списка.' 'Green' }
+    if ((Get-Mode) -eq 'all') { Set-Content -LiteralPath $ModeFile 'list'; W '  Режим: только сайты из списка.' 'Green' }
     else {
-        Set-Content $ModeFile 'all'
+        Set-Content -LiteralPath $ModeFile 'all'
         W '  Режим: все сайты, кроме исключений.' 'Yellow'
         W '  Если какой-то сайт перестанет работать - добавьте его в lists\list-exclude.txt' 'DarkGray'
     }
@@ -764,14 +820,19 @@ function Do-Diag {
     W ''; W '  ДИАГНОСТИКА' 'Cyan'; Line
     $bad = 0
     foreach ($f in $Need) {
-        if (Test-Path (Join-Path $Bin $f)) { W "   [ OK ] bin\$f" 'Green' }
+        if (Test-Path -LiteralPath (Join-Path $Bin $f)) { W "   [ OK ] bin\$f" 'Green' }
         else { W "   [ !! ] нет bin\$f - пункт 10; если файл пропадает снова, его удаляет антивирус" 'Red'; $bad++ }
     }
     if (Get-Command curl.exe -ErrorAction SilentlyContinue) { W '   [ OK ] curl есть' 'Green' } else { W '   [ !! ] нет curl - нужна Windows 10 версии 1803 или новее' 'Red'; $bad++ }
     $os = [Environment]::OSVersion.Version
     if ($os.Build -ge 17134) { W "   [ OK ] Windows, сборка $($os.Build)" 'Green' } else { W "   [ !! ] Слишком старая Windows (сборка $($os.Build))" 'Red'; $bad++ }
     if ([Environment]::Is64BitOperatingSystem) { W '   [ OK ] 64-битная система' 'Green' } else { W '   [ !! ] 32-битная Windows не поддерживается' 'Red'; $bad++ }
-    if ($Root -match '[\s!&%^()]' -or $Root -match '[^\x00-\x7F]') { W "   [ !! ] В пути к папке есть пробелы, русские буквы или спецсимволы: $Root - перенесите в C:\Proryv" 'Red'; $bad++ }
+    if ($Root -match '[%!]') { W "   [ !! ] В названии папки есть символ % или ! - переименуйте папку: $Root" 'Red'; $bad++ }
+    elseif ($WRoot -ne $Root) { W "   [ OK ] Путь к папке: $Root" 'Green'; W "          для winws используется короткий путь: $WRoot" 'DarkGray' }
+    elseif ($Root -match '[^\x00-\x7F]') {
+        W "   [ ?? ] В пути есть русские буквы, а короткое имя Windows на этом диске недоступно: $Root" 'Yellow'
+        W '          Если обход не запускается - переименуйте папку латиницей.' 'DarkGray'
+    }
     else { W "   [ OK ] Путь к папке: $Root" 'Green' }
     try {
         $pref = Get-MpPreference -ErrorAction Stop
@@ -779,12 +840,18 @@ function Do-Diag {
         else { W '   [ ?? ] Папка не в исключениях Защитника Windows' 'Yellow' }
     } catch { W '   [ -- ] Защитник не используется: добавьте папку в исключения вашего антивируса' 'DarkGray' }
     foreach ($lf in @($ListGen, $ListExc, $TestsFile, $StratFile)) {
-        if (-not (Test-Path $lf)) { W "   [ !! ] нет файла $lf" 'Red'; $bad++ }
+        if (-not (Test-Path -LiteralPath $lf)) { W "   [ !! ] нет файла $lf" 'Red'; $bad++ }
+    }
+    $tk = Get-AutoTask
+    if ($tk) {
+        $ex = "$(@($tk.Actions)[0].Execute)".Trim().Trim('"')
+        if ($ex -eq $Winws) { W '   [ OK ] Автозапуск смотрит на эту папку' 'Green' }
+        else { W "   [ !! ] Автозапуск смотрит на другую папку: $ex - перезапустите START.bat" 'Red'; $bad++ }
     }
     if (Test-Running) { W '   [ OK ] Обход сейчас работает' 'Green' } else { W '   [ -- ] Обход сейчас выключен' 'DarkGray' }
     $f = @(Get-QuickForeign)
     if ($f.Count) { W ("   [ !! ] Мешают: " + ($f -join ', ') + ' - пункт 6') 'Red'; $bad++ } else { W '   [ OK ] Чужих обходов не запущено' 'Green' }
-    if (Test-Path $Winws) { W ("   [ i  ] winws от " + (Get-Item $Winws).LastWriteTime.ToString('dd.MM.yyyy')) 'DarkGray' }
+    if (Test-Path -LiteralPath $Winws) { W ("   [ i  ] winws от " + (Get-Item -LiteralPath $Winws).LastWriteTime.ToString('dd.MM.yyyy')) 'DarkGray' }
     W ''
     if ($bad -eq 0) { W '  Проблем не найдено.' 'Green' } else { W "  Найдено проблем: $bad. Исправьте красные пункты." 'Red' }
     W ''
@@ -792,7 +859,7 @@ function Do-Diag {
         $st = Get-LastStrategy
         if (-not $st) { $st = @(Get-Strategies)[0] }
         Stop-Bypass
-        Start-Process -FilePath 'cmd.exe' -ArgumentList ('/k ""' + $Winws + '" ' + (Build-Args $st) + '"')
+        Start-Process -FilePath 'cmd.exe' -WorkingDirectory $WBin -ArgumentList ('/k ""' + $Winws + '" ' + (Build-Args $st) + '"')
         W '  Открылось окно winws. Если там есть текст ошибки - скопируйте его мне.' 'White'
         W '  Если ошибок нет и окно просто висит - winws работает нормально.' 'DarkGray'
         W '  Закройте то окно, когда посмотрите, и включите обход снова (пункт 2).' 'Yellow'
@@ -802,16 +869,17 @@ function Do-Diag {
     $os2 = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
     $rs = @(Invoke-Checks @(Get-Tests))
     $rep = @()
-    $rep += 'PRORYV 2.5 - отчет'
+    $rep += 'PRORYV 2.6 - отчет'
     $rep += "Версия стратегий: $(Get-Version)"
     $rep += "Дата: $(Get-Date -Format 'dd.MM.yyyy HH:mm')"
     $rep += "Windows: $($os2.Caption) $($os2.Version)"
+    $rep += "Папка: $Root$(if ($WRoot -ne $Root) { " (для winws: $WRoot)" })"
     $rep += "Обход включен: $(if (Test-Running) { 'да' } else { 'нет' })"
     $rep += "Последняя стратегия: $(Get-FirstLine $LastFile)"
     $rep += "Режим: $(Get-Mode)"
     $rep += "Автозапуск: $(if (Get-AutoTask) { 'вкл' } else { 'выкл' })"
     $rep += "Помехи: $(@(Get-QuickForeign) -join ', ')"
-    $rep += 'Файлы: ' + (($Need | ForEach-Object { if (Test-Path (Join-Path $Bin $_)) { "$_=ok" } else { "$_=НЕТ" } }) -join ', ')
+    $rep += 'Файлы: ' + (($Need | ForEach-Object { if (Test-Path -LiteralPath (Join-Path $Bin $_)) { "$_=ok" } else { "$_=НЕТ" } }) -join ', ')
     $rep += ''
     $rep += '--- Проверка сайтов сейчас ---'
     foreach ($r in $rs) { $rep += ("{0} {1}: код {2}, {3} байт, {4:N1} с" -f $(if ($r.Ok) { 'OK ' } else { 'НЕТ' }), $r.Test.Id, $r.Code, $r.Size, $r.Time) }
@@ -822,7 +890,7 @@ function Do-Diag {
     $rep += ''
     $rep += '--- Последняя проверка скорости (имя|среднее мс|сбоев) ---'
     $rep += @(Read-Lines $SpeedFile)
-    Set-Content -Path $ReportFile -Value $rep -Encoding UTF8
+    Set-Content -LiteralPath $ReportFile -Value $rep -Encoding UTF8
     W "  [ OK ] Отчет сохранен: $ReportFile" 'Green'
     W '  Чтобы я обновил стратегии - напишите мне "обнови" и вставьте текст этого отчета.' 'White'
     if (Ask-YN 'Открыть отчет') { Start-Process notepad.exe -ArgumentList "`"$ReportFile`"" }
@@ -880,7 +948,7 @@ function Do-Speed {
         W ('  {0} мс, сбоев {1}' -f $o.Avg, $o.Fails) $c
         $lines += "$($o.Name)|$($o.Avg)|$($o.Fails)"
     }
-    Set-Content -Path $SpeedFile -Value $lines -Encoding UTF8
+    Set-Content -LiteralPath $SpeedFile -Value $lines -Encoding UTF8
     W ''
     if ($sorted.Count -ge 2 -and $sorted[1].Fails -eq $best.Fails -and $sorted[1].Avg -le $best.Avg * 1.15) {
         W '  Разница между первыми местами меньше 15% - это почти одно и то же.' 'DarkGray'
@@ -906,11 +974,11 @@ function Test-FileLocked($path) {
 function Get-ProjectProcs {
     $skip = @($PID)
     try { $skip += (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId } catch {}
-    $rootL = $Root.ToLower()
+    $keys = @(($Root + '\'), ($WRoot + '\'))
     foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
         if ($skip -contains $p.ProcessId) { continue }
-        $s = ("$($p.ExecutablePath) $($p.CommandLine)").ToLower()
-        if ($s.Contains($rootL) -or $s.Contains('proryv_self')) { $p }
+        $s = "$($p.ExecutablePath) $($p.CommandLine)"
+        if ((Test-PathIn $s $keys) -or $s.ToLower().Contains('proryv_self')) { $p }
     }
 }
 function Pause-All {
@@ -919,7 +987,7 @@ function Pause-All {
     W ''
     $tk = Get-AutoTask
     $state = @("running=$(Test-Running)", "autostart=$([bool]$tk)", "strategy=$(Get-FirstLine $LastFile)")
-    Set-Content -Path $PauseFile -Value $state -Encoding UTF8
+    Set-Content -LiteralPath $PauseFile -Value $state -Encoding UTF8
     if ($tk) {
         Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Out-Null
         Disable-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Out-Null
@@ -930,7 +998,7 @@ function Pause-All {
     Start-Sleep -Seconds 1
     W '   [ OK ] winws остановлен' 'Green'
     foreach ($d in @(Get-CimInstance Win32_SystemDriver -ErrorAction SilentlyContinue)) {
-        if ($d.Name -match '^WinDivert' -and "$($d.PathName)" -like "*$Bin*") { & sc.exe stop $d.Name 2>&1 | Out-Null }
+        if ($d.Name -match '^WinDivert' -and (Test-PathIn $d.PathName @($Bin, $WBin))) { & sc.exe stop $d.Name 2>&1 | Out-Null }
     }
     & sc.exe stop WinDivert 2>&1 | Out-Null
     Start-Sleep -Seconds 1
@@ -948,7 +1016,7 @@ function Pause-All {
             Start-Sleep -Seconds 1
         }
     }
-    $files = @(Get-ChildItem -Path $Root -File -ErrorAction SilentlyContinue) + @(Get-ChildItem -Path $Bin -File -ErrorAction SilentlyContinue)
+    $files = @(Get-ChildItem -LiteralPath $Root -File -ErrorAction SilentlyContinue) + @(Get-ChildItem -LiteralPath $Bin -File -ErrorAction SilentlyContinue)
     $locked = @($files | Where-Object { Test-FileLocked $_.FullName })
     W ''
     if ($locked.Count) {
@@ -957,8 +1025,8 @@ function Pause-All {
         W '  Перезагрузите компьютер: автозапуск на паузе, поэтому после перезагрузки' 'Yellow'
         W '  ничего не запустится и файлы будут свободны. Потом пункт 14.' 'Yellow'
     } else {
-        W '  [ OK ] Все файлы свободны - можно заменять.' 'Green'
-        W '  Если меняли START.bat - закройте это окно и запустите программу заново.' 'DarkGray'
+        W '  [ OK ] Все файлы свободны - можно заменять, переносить или переименовывать папку.' 'Green'
+        W '  Если меняли START.bat или переносили папку - закройте это окно и запустите программу заново.' 'DarkGray'
     }
     Pause-Menu
 }
@@ -972,41 +1040,46 @@ function Resume-All {
     $st = Get-Strategies | Where-Object { $_.Name -eq $name } | Select-Object -First 1
     if (-not $st) {
         W "  [ !! ] Стратегии '$name' нет в strategies.txt. Выберите стратегию пунктом 1 или 4." 'Red'
-        Remove-Item $PauseFile -ErrorAction SilentlyContinue; Pause-Menu; return
+        Remove-Item -LiteralPath $PauseFile -ErrorAction SilentlyContinue; Pause-Menu; return
     }
     if ($d['autostart'] -eq 'True') {
-        if (Set-Autostart $st) { W '   [ OK ] Автозапуск снова включен' 'Green' } else { W '   [ !! ] Не удалось включить автозапуск - пункт 9' 'Red' }
+        if (Set-Autostart $st) { W '   [ OK ] Автозапуск снова включен (из этой папки)' 'Green' } else { W '   [ !! ] Не удалось включить автозапуск - пункт 9' 'Red' }
     }
     if ($d['running'] -eq 'True') {
         if (Start-Bypass $st) { W "   [ OK ] Обход снова работает ($($st.Name))" 'Green' } else { W '   [ ОШИБКА ] winws не запустился - пункт 11' 'Red' }
     } else { W '   [ -- ] До остановки обход был выключен - оставляю выключенным' 'DarkGray' }
-    Remove-Item $PauseFile -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $PauseFile -ErrorAction SilentlyContinue
     Pause-Menu
 }
 function Do-Pause {
     Clear-Host
     W ''; W '  ПОЛНАЯ ОСТАНОВКА / ВКЛЮЧИТЬ ОБРАТНО' 'Cyan'; Line
-    if (Test-Path $PauseFile) { Resume-All } else { Pause-All }
+    if (Test-Path -LiteralPath $PauseFile) { Resume-All } else { Pause-All }
 }
 
 # ------------------------- починка превью -------------------------
 function Do-YtFix {
     $f = Join-Path $Root 'ytfix.bat'
     W ''
-    if (-not (Test-Path $f)) { W '  Нет файла ytfix.bat в папке Proryv.' 'Red'; Pause-Menu; return }
+    if (-not (Test-Path -LiteralPath $f)) { W "  Нет файла ytfix.bat в папке $Root" 'Red'; Pause-Menu; return }
     if (-not (Test-Running)) { W '  Сначала включите обход (пункт 2), потом повторите.' 'Yellow'; Pause-Menu; return }
     W '  Открываю починку превью в отдельном окне...' 'White'
-    Start-Process -FilePath $f -WorkingDirectory $Root -Wait
+    Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /c ""' + $f + '""') -WorkingDirectory $Root -Wait
 }
 
 # ------------------------- старт -------------------------
+if ($Root -match '^[A-Za-z]:\\?$') {
+    W ''; W "  Proryv лежит прямо в корне диска ($Root)." 'Red'
+    W '  Создайте папку (например, Proryv), перенесите файлы в нее и запустите снова.' 'Yellow'
+    Pause-Menu; exit 0
+}
 New-Item -ItemType Directory -Force -Path $CfgDir | Out-Null
-if (-not (Test-Path $ModeFile)) { Set-Content -Path $ModeFile -Value 'list' }
-$missing = @(@($StratFile, $ListGen, $ListExc, $TestsFile) | Where-Object { -not (Test-Path $_) })
+if (-not (Test-Path -LiteralPath $ModeFile)) { Set-Content -LiteralPath $ModeFile -Value 'list' }
+$missing = @(@($StratFile, $ListGen, $ListExc, $TestsFile) | Where-Object { -not (Test-Path -LiteralPath $_) })
 if ($missing.Count) {
     W ''; W '  Не найдены нужные файлы:' 'Red'
     foreach ($m in $missing) { W "    $m" 'Red' }
-    W '  Создайте их по инструкции и запустите снова.' 'Yellow'
+    W '  Проверьте, что папка lists и файл strategies.txt лежат рядом с START.bat.' 'Yellow'
     Pause-Menu; exit 0
 }
 Ensure-Defender
@@ -1015,6 +1088,7 @@ if (-not (Test-Installed)) {
     W ''; W '  Компоненты обхода еще не скачаны (около 100 МБ с официального GitHub zapret).' 'Yellow'
     if (Ask-YN 'Скачать сейчас') { [void](Do-Download); Pause-Menu }
 }
+Sync-Location
 while ($true) {
     Show-Header
     Show-Menu
