@@ -19,12 +19,12 @@ exit /b
 #>
 
 # =====================================================================
-#   PRORYV 2.6.1 - основная программа
+#   PRORYV 2.7 - основная программа
 # =====================================================================
 $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
-try { $Host.UI.RawUI.WindowTitle = 'PRORYV 2.6.1' } catch {}
+try { $Host.UI.RawUI.WindowTitle = 'PRORYV 2.7' } catch {}
 
 if ($env:PRORYV_ROOT) { $Root = $env:PRORYV_ROOT.TrimEnd('\') } else { $Root = (Get-Location).Path.TrimEnd('\') }
 # Короткий путь для winws: без пробелов и русских букв (если Windows его поддерживает на этом диске)
@@ -55,16 +55,20 @@ $ReportFile = Join-Path $CfgDir 'report.txt'
 $LogFile    = Join-Path $CfgDir 'conflicts-log.txt'
 $SpeedFile  = Join-Path $CfgDir 'speed.txt'
 $PauseFile  = Join-Path $CfgDir 'pause.txt'
+$SetupFile  = Join-Path $CfgDir 'setup.txt'
 $TaskName   = 'ProryvAutostart'
 $InetKey    = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
 $Need       = @('winws.exe','cygwin1.dll','WinDivert.dll','WinDivert64.sys','tls_clienthello_www_google_com.bin','quic_initial_www_google_com.bin')
 $DpiRx      = 'zapret|goodbye|winws|byedpi|ciadpi|spoofdpi|nodpi|dpitunnel|powertunnel|greentunnel'
 $VpnSvcRx   = 'WireGuardTunnel|AmneziaWGTunnel|CloudflareWARP|OpenVPNService|ProtonVPN|NordVPN|Windscribe|ExpressVpn|Surfshark|AdGuardVpn'
+$NetFilterRx = 'Killer|SmartByte|Check Point|TracSrvWrapper|Intel\(R\) Connectivity Network'
 $VpnNames   = @('warp-svc','Cloudflare WARP','AmneziaVPN','amneziawg','wireguard','openvpn','openvpn-gui',
                 'v2rayN','v2ray','xray','sing-box','nekoray','nekobox','Hiddify','HiddifyCli','clash',
                 'clash-verge','verge-mihomo','mihomo','Outline','Psiphon3','ProtonVPN','ProtonVPNService',
                 'Windscribe','WindscribeService','NordVPN','nordvpn-service','expressvpn','Surfshark',
                 'tor','lantern','Happ','v2RayTun','AdGuard','AdGuardSvc','ksde','ksdeui')
+$GameDomains = @('roblox.com','rbxcdn.com','rbx.com','robloxlabs.com',
+                 'steamcommunity.com','steampowered.com','steamstatic.com','steamusercontent.com','steam-chat.com')
 
 # ------------------------- вывод на экран -------------------------
 function W([string]$Text = '', [string]$Color = 'Gray') { Write-Host $Text -ForegroundColor $Color }
@@ -137,6 +141,12 @@ function Test-Installed {
     return $true
 }
 function Get-AutoTask { Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue }
+function Get-AutoText {
+    $tk = Get-AutoTask
+    if (-not $tk) { return 'выкл' }
+    if ("$($tk.State)" -eq 'Disabled') { return 'приостановлен' }
+    return 'вкл'
+}
 function Get-LastStrategy {
     $name = Get-FirstLine $LastFile
     if (-not $name) { return }
@@ -173,6 +183,15 @@ function Test-PathIn($text, $dirs) {
     foreach ($d in @($dirs)) { if ($d -and $s.Contains("$d".ToLower())) { return $true } }
     return $false
 }
+function Get-SetupFlags {
+    $h = @{}
+    foreach ($l in (Read-Lines $SetupFile)) { $kv = $l.Split('=', 2); if ($kv.Count -eq 2) { $h[$kv[0]] = $kv[1] } }
+    return $h
+}
+function Set-SetupFlag($k, $v) {
+    $h = Get-SetupFlags; $h[$k] = $v
+    Set-Content -LiteralPath $SetupFile -Value @($h.Keys | ForEach-Object { "$_=$($h[$_])" }) -Encoding UTF8
+}
 
 # ------------------------- процессы winws -------------------------
 function Get-Winws { @(Get-CimInstance Win32_Process -Filter "Name='winws.exe'" -ErrorAction SilentlyContinue) }
@@ -198,9 +217,10 @@ function Build-Args($st) {
     $hlList = '--hostlist="' + $WListGen + '" --hostlist-exclude="' + $WListExc + '"'
     if ((Get-Mode) -eq 'all') { $hlTcp = '--hostlist-exclude="' + $WListExc + '"' } else { $hlTcp = $hlList }
     $parts = @(
-        '--wf-tcp=80,443,2053,2083,2087,2096,8443 --wf-udp=443,19294-19344,50000-65535',
+        '--wf-tcp=80,443,2053,2083,2087,2096,8443 --wf-udp=443,19294-19344,50000-50100',
         "--filter-udp=443 $hlList $quic --new",
-'--filter-udp=19294-19344,50000-65535 --filter-l7=discord,stun --dpi-desync=fake --dpi-desync-repeats=6 --new',        "--filter-tcp=2053,2083,2087,2096,8443 --hostlist-domains=discord.media $tcp --new",
+        '--filter-udp=19294-19344,50000-50100 --filter-l7=discord,stun --dpi-desync=fake --dpi-desync-repeats=6 --new',
+        "--filter-tcp=2053,2083,2087,2096,8443 --hostlist-domains=discord.media $tcp --new",
         "--filter-tcp=80 $hlTcp --dpi-desync=fake,multisplit --dpi-desync-autottl=2 --dpi-desync-fooling=md5sig --new",
         "--filter-tcp=443 $hlTcp $tcp"
     )
@@ -236,6 +256,50 @@ function Start-Bypass($st, [switch]$Test) {
         if (Get-AutoTask) { [void](Set-Autostart $st) }
     }
     return $true
+}
+
+# ------------------------- пробный запуск winws -------------------------
+function Test-SAC { ((Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState -eq 1) }
+function Test-HVCI { ((Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' -ErrorAction SilentlyContinue).Enabled -eq 1) }
+function Test-BFE { $b = Get-Service -Name BFE -ErrorAction SilentlyContinue; return ($b -and $b.Status -eq 'Running') }
+function Probe-Winws($st) {
+    $o = Join-Path $CfgDir 'winws-out.txt'; $e = Join-Path $CfgDir 'winws-err.txt'
+    Remove-Item -LiteralPath $o, $e -ErrorAction SilentlyContinue
+    try {
+        $p = Start-Process -FilePath $Winws -ArgumentList (Build-Args $st) -WorkingDirectory $WBin -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e -ErrorAction Stop
+        $null = $p.Handle
+    } catch { return [pscustomobject]@{ Ok = $false; Text = "Windows не дала запустить winws.exe: $($_.Exception.Message)"; Code = '' } }
+    if (-not $p.WaitForExit(4000)) {
+        try { $p.Kill() } catch {}
+        Start-Sleep -Milliseconds 500
+        return [pscustomobject]@{ Ok = $true; Text = ''; Code = '' }
+    }
+    $t = ''
+    foreach ($f in @($o, $e)) { if (Test-Path -LiteralPath $f) { $t += "$(Get-Content -LiteralPath $f -Raw -ErrorAction SilentlyContinue)`n" } }
+    return [pscustomobject]@{ Ok = $false; Text = $t.Trim(); Code = $p.ExitCode }
+}
+function Explain-Probe($text) {
+    $t = "$text".ToLower(); $h = @()
+    if ($t -match '577|image hash|secure boot') { $h += 'Windows не принимает драйвер WinDivert. Выключите «Целостность памяти»: Безопасность Windows - Безопасность устройства - Изоляция ядра. Перезагрузите компьютер.' }
+    elseif ($t -match '1275') { $h += 'Windows заблокировала драйвер WinDivert. Там же, в «Изоляции ядра», выключите «Список блокировок уязвимых драйверов» и перезагрузите компьютер.' }
+    elseif ($t -match '654|prior unload') { $h += 'Загружен драйвер WinDivert от другой программы обхода. Пункт 6, затем перезагрузка.' }
+    elseif ($t -match '1753|endpoint|base filtering') { $h += 'Выключена «Служба базовой фильтрации» (BFE). Пункт 15 включит ее.' }
+    elseif ($t -match 'error 5\b|code 5\b|access is denied|access denied|отказано') { $h += 'Доступ запрещен: winws или драйвер блокирует антивирус. Пункт 15 добавит исключения, сторонний антивирус настройте вручную.' }
+    elseif ($t -match 'error 2\b|code 2\b|cannot find|not found|no such file|не удается найти') { $h += 'Не найден нужный файл - скорее всего его удалил антивирус. Пункт 15, затем пункт 10.' }
+    elseif ($t -match 'unrecognized|invalid option|unknown option|invalid value|bad value') { $h += 'winws не понимает параметры стратегии - обновите компоненты пунктом 10.' }
+    elseif (-not $t.Trim()) { $h += 'winws закрылся молча. Обычно его блокирует антивирус или «Интеллектуальное управление приложениями». Пункт 15.' }
+    else { $h += 'Причина неизвестна - сделайте отчет (пункт 11) и пришлите его.' }
+    if (Test-SAC) { $h += 'Включено «Интеллектуальное управление приложениями» - оно блокирует программы без подписи, в том числе winws. Пункт 15 откроет эту настройку.' }
+    if (-not (Test-BFE) -and $t -notmatch '1753|endpoint|base filtering') { $h += 'Выключена служба BFE - пункт 15 включит ее.' }
+    return $h
+}
+function Show-Probe($pr) {
+    W '  Сообщение winws:' 'White'
+    $ls = @("$($pr.Text)" -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 6)
+    if (-not $ls.Count) { $ls = @("(без сообщения, код выхода $($pr.Code))") }
+    foreach ($l in $ls) { W "    $l" 'DarkGray' }
+    W '  Что делать:' 'White'
+    foreach ($h in (Explain-Probe $pr.Text)) { W "   -> $h" 'Yellow' }
 }
 
 # ------------------------- проверка сайтов -------------------------
@@ -306,12 +370,31 @@ function Test-Tcp($hn) {
         return ($ar.AsyncWaitHandle.WaitOne(4000) -and $c.Connected)
     } catch { return $false } finally { $c.Close() }
 }
+function Test-Internet {
+    $c = @(Invoke-Checks @(
+        [pscustomobject]@{ Id = 'CTRL';  Name = 'ya.ru';         Url = 'https://ya.ru/';             Min = 1000 },
+        [pscustomobject]@{ Id = 'CTRL2'; Name = 'microsoft.com'; Url = 'https://www.microsoft.com/'; Min = 1000 }))
+    return (@($c | Where-Object { $_.Ok }).Count -gt 0)
+}
+function Show-NetBroken {
+    $tk = Get-AutoTask
+    if ($tk) { Disable-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Out-Null }
+    Write-Log 'С включенным обходом пропал интернет - обход выключен, автозапуск приостановлен'
+    W ''
+    W '  [ !! ] С включенным обходом на этом компьютере пропадает весь интернет.' 'Red'
+    W '  Я выключил обход, чтобы интернет работал.' 'Yellow'
+    if ($tk) { W '  Автозапуск приостановлен - включится сам, когда вы снова выберете стратегию.' 'DarkGray' }
+    W '  Чаще всего мешают: другой обход или его драйвер, сетевые фильтры (Killer, SmartByte,' 'White'
+    W '  AdGuard), антивирус с проверкой трафика (Kaspersky, ESET, Avast).' 'White'
+    W '  Что делать: пункт 15, затем пункт 6, перезагрузка, затем пункт 4.' 'Yellow'
+    W '  Не помогло - пункт 11 и пришлите отчет.' 'DarkGray'
+}
 
 # ------------------------- шапка и меню -------------------------
 function Show-Header {
     Clear-Host
     W ''
-    W '   PRORYV 2.6.1  -  обход блокировок' 'Cyan'
+    W '   PRORYV 2.7  -  обход блокировок' 'Cyan'
     W ("   версия стратегий: " + (Get-Version) + "   папка: " + $Root) 'DarkGray'
     Line
     WN '   Компоненты:  '
@@ -322,7 +405,7 @@ function Show-Header {
     WN '   Режим:       '
     if ((Get-Mode) -eq 'all') { W 'все сайты, кроме исключений' 'Yellow' } else { W 'только сайты из списка' 'White' }
     WN '   Автозапуск:  '
-    if (Get-AutoTask) { W 'включен' 'Green' } else { W 'выключен' 'DarkGray' }
+    switch (Get-AutoText) { 'вкл' { W 'включен' 'Green' } 'приостановлен' { W 'приостановлен' 'Yellow' } default { W 'выключен' 'DarkGray' } }
     if (Test-Path -LiteralPath $PauseFile) { W '   [ ПАУЗА ] Все остановлено для замены файлов - пункт 14 включит обратно' 'Yellow' }
     $f = @(Get-QuickForeign)
     if ($f.Count) { WN '   Помехи:      '; W ("[!] " + ($f -join ', ') + '  - выберите пункт 6') 'Red' }
@@ -344,6 +427,7 @@ function Show-Menu {
         @('12', 'Починить превью YouTube'),
         @('13', 'Сравнить скорость стратегий'),
         @('14', 'Полная остановка для замены файлов / включить обратно'),
+        @('15', 'Настроить Windows (антивирус, брандмауэр, DNS, браузеры, игры)'),
         @('0',  'Выход')
     )
     W ''
@@ -365,6 +449,7 @@ function Do-Download {
     if (-not (Test-Path $zip) -or (Get-Item $zip).Length -lt 1000000) {
         W '  [ ОШИБКА ] Не удалось скачать. Проверьте интернет.' 'Red'
         W '  Если GitHub не открывается - включите любой VPN только на время скачивания.' 'Yellow'
+        W '  Если Защитник написал «угроза» - это ложная тревога на WinDivert: пункт 15 разрешит ее.' 'Yellow'
         Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
         return $false
     }
@@ -382,10 +467,11 @@ function Do-Download {
     }
     try { Remove-MpPreference -ExclusionPath $tmp -ErrorAction Stop } catch {}
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $Bin -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
     $miss = @($Need | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Bin $_)) })
     if ($miss.Count) {
         W ("  [ ОШИБКА ] Не хватает файлов: " + ($miss -join ', ')) 'Red'
-        W "  Скорее всего их удалил антивирус. Добавьте папку $Root в исключения и повторите пункт 10." 'Yellow'
+        W '  Скорее всего их удалил антивирус. Выберите пункт 15, потом снова пункт 10.' 'Yellow'
         return $false
     }
     W '  [ OK ] Компоненты установлены.' 'Green'
@@ -399,23 +485,224 @@ function Ensure-Installed {
     Pause-Menu
     return $false
 }
-function Ensure-Defender {
-    $flag = Join-Path $CfgDir 'defender.txt'
-    if ((Get-FirstLine $flag) -eq $Root) { return }
-    try { $pref = Get-MpPreference -ErrorAction Stop } catch { return }
-    if (@($pref.ExclusionPath) -contains $Root) { Set-Content -LiteralPath $flag $Root; return }
-    Clear-Host
-    W ''; W '  ВАЖНО: Защитник Windows' 'Yellow'; Line
-    W '  Драйвер WinDivert, без которого обход не работает, Защитник часто' 'White'
-    W '  ошибочно считает опасным и удаляет. Это не вирус: так он реагирует' 'White'
-    W '  на любые программы, которые работают с сетевым трафиком.' 'White'
-    W "  Поэтому папку $Root нужно добавить в исключения." 'White'
-    W ''
-    if (Ask-YN 'Добавить сейчас автоматически') {
-        try { Add-MpPreference -ExclusionPath $Root -ErrorAction Stop; W '  [ OK ] Папка добавлена в исключения.' 'Green' }
-        catch { W '  [ ОШИБКА ] Не получилось. Добавьте вручную: Безопасность Windows - Защита от вирусов - Управление настройками - Исключения.' 'Red' }
+
+# ------------------------- настройка Windows (пункт 15) -------------------------
+function Get-OurThreats($pref) {
+    try {
+        $allowed = @($pref.ThreatIDDefaultAction_Ids)
+        @(Get-MpThreatDetection -ErrorAction Stop |
+            Where-Object { (Test-PathIn "$($_.Resources)" @($Root, 'proryv_dl')) -and ($allowed -notcontains $_.ThreatID) } |
+            Sort-Object ThreatID -Unique)
+    } catch { @() }
+}
+function Get-OtherAV {
+    try { (@(Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop | Where-Object { $_.displayName -notmatch 'Defender' } | ForEach-Object { $_.displayName }) | Select-Object -Unique) -join ', ' } catch { '' }
+}
+function Test-Firewall {
+    try {
+        $r = @(Get-NetFirewallRule -DisplayName 'Proryv winws*' -ErrorAction Stop)
+        if ($r.Count -lt 2) { return $false }
+        foreach ($x in $r) { if ("$(($x | Get-NetFirewallApplicationFilter).Program)" -ne $Winws) { return $false } }
+        return $true
+    } catch { return $false }
+}
+function Set-Firewall {
+    Remove-NetFirewallRule -DisplayName 'Proryv winws*' -ErrorAction SilentlyContinue
+    New-NetFirewallRule -DisplayName 'Proryv winws (исходящие)' -Direction Outbound -Program $Winws -Action Allow -Profile Any -ErrorAction Stop | Out-Null
+    New-NetFirewallRule -DisplayName 'Proryv winws (входящие)' -Direction Inbound -Program $Winws -Action Allow -Profile Any -ErrorAction Stop | Out-Null
+}
+function Get-Blocked {
+    @(Get-ChildItem -LiteralPath $Root -Recurse -File -ErrorAction SilentlyContinue | Where-Object { Get-Item -LiteralPath $_.FullName -Stream Zone.Identifier -ErrorAction SilentlyContinue })
+}
+function Get-NetIfs { @(Get-NetIPConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' }) }
+function Get-DnsList {
+    $s = @()
+    foreach ($c in (Get-NetIfs)) { $s += @((Get-DnsClientServerAddress -InterfaceIndex $c.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses) }
+    @($s | Select-Object -Unique)
+}
+function Test-DnsOk {
+    $good = @('1.1.1.1','1.0.0.1','8.8.8.8','8.8.4.4','9.9.9.9','149.112.112.112')
+    foreach ($c in (Get-NetIfs)) {
+        $s = @((Get-DnsClientServerAddress -InterfaceIndex $c.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
+        if (-not @($s | Where-Object { $good -contains $_ }).Count) { return $false }
     }
-    Set-Content -LiteralPath $flag $Root
+    return $true
+}
+function Set-ProryvDns {
+    $bak = Join-Path $CfgDir 'dns-backup.txt'
+    foreach ($c in (Get-NetIfs)) {
+        $old = @((Get-DnsClientServerAddress -InterfaceIndex $c.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses) -join ','
+        if (-not $old) { $old = 'автоматически' }
+        Add-LineTo $bak ("{0}  {1}  было: {2}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm'), $c.InterfaceAlias, $old)
+        Set-DnsClientServerAddress -InterfaceIndex $c.InterfaceIndex -ServerAddresses @('1.1.1.1','8.8.8.8') -ErrorAction Stop
+        try {
+            $g = $c.NetAdapter.InterfaceGuid
+            foreach ($ip in @('1.1.1.1','8.8.8.8')) {
+                $k = "HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters\$g\DohInterfaceSettings\Doh\$ip"
+                if (-not (Test-Path -LiteralPath $k)) { New-Item -Path $k -Force | Out-Null }
+                New-ItemProperty -LiteralPath $k -Name DohFlags -Value 1 -PropertyType QWord -Force | Out-Null
+            }
+        } catch {}
+    }
+    Clear-DnsClientCache -ErrorAction SilentlyContinue
+}
+function Get-Browsers {
+    $pf = $env:ProgramFiles; $pf86 = ${env:ProgramFiles(x86)}; $la = $env:LOCALAPPDATA
+    $defs = @(
+        @{ Name = 'Chrome'; Key = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; Kind = 'c'; Paths = @("$pf\Google\Chrome\Application\chrome.exe", "$pf86\Google\Chrome\Application\chrome.exe", "$la\Google\Chrome\Application\chrome.exe") },
+        @{ Name = 'Edge'; Key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; Kind = 'c'; Paths = @("$pf86\Microsoft\Edge\Application\msedge.exe", "$pf\Microsoft\Edge\Application\msedge.exe") },
+        @{ Name = 'Яндекс Браузер'; Key = 'HKLM:\SOFTWARE\Policies\YandexBrowser'; Kind = 'c'; Paths = @("$la\Yandex\YandexBrowser\Application\browser.exe") },
+        @{ Name = 'Brave'; Key = 'HKLM:\SOFTWARE\Policies\BraveSoftware\Brave'; Kind = 'c'; Paths = @("$pf\BraveSoftware\Brave-Browser\Application\brave.exe", "$la\BraveSoftware\Brave-Browser\Application\brave.exe") },
+        @{ Name = 'Firefox'; Key = 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS'; Kind = 'f'; Paths = @("$pf\Mozilla Firefox\firefox.exe", "$pf86\Mozilla Firefox\firefox.exe") }
+    )
+    foreach ($d in $defs) {
+        foreach ($p in $d.Paths) {
+            if ($p -and (Test-Path -LiteralPath $p)) { [pscustomobject]@{ Name = $d.Name; Key = $d.Key; Kind = $d.Kind }; break }
+        }
+    }
+}
+function Test-BrowserPolicy($b) {
+    $v = Get-ItemProperty -LiteralPath $b.Key -ErrorAction SilentlyContinue
+    if (-not $v) { return $false }
+    if ($b.Kind -eq 'f') { return ($v.Enabled -eq 0) }
+    return ($v.DnsOverHttpsMode -eq 'off' -and $v.QuicAllowed -eq 0)
+}
+function Set-BrowserPolicy($b) {
+    if (-not (Test-Path -LiteralPath $b.Key)) { New-Item -Path $b.Key -Force | Out-Null }
+    if ($b.Kind -eq 'f') {
+        New-ItemProperty -LiteralPath $b.Key -Name Enabled -Value 0 -PropertyType DWord -Force | Out-Null
+    } else {
+        New-ItemProperty -LiteralPath $b.Key -Name DnsOverHttpsMode -Value 'off' -PropertyType String -Force | Out-Null
+        New-ItemProperty -LiteralPath $b.Key -Name QuicAllowed -Value 0 -PropertyType DWord -Force | Out-Null
+    }
+}
+function New-SetupItem($Id, $Level, $Group, $Title, $Hint, $Fix = $null, $Data = $null) {
+    [pscustomobject]@{ Id = $Id; Level = $Level; Group = $Group; Title = $Title; Hint = $Hint; Fix = $Fix; Data = $Data }
+}
+function Get-SetupItems {
+    $it = New-Object System.Collections.ArrayList
+    $flags = Get-SetupFlags
+    if (-not (Test-BFE)) {
+        [void]$it.Add((New-SetupItem 'bfe' 'red' 'sys' 'Выключена «Служба базовой фильтрации» (BFE)' 'без нее драйвер WinDivert не запускается' -Fix {
+            & sc.exe config BFE start= auto 2>&1 | Out-Null
+            Set-Service -Name BFE -StartupType Automatic -ErrorAction SilentlyContinue
+            Start-Service -Name BFE -ErrorAction Stop }))
+    }
+    $cf = @(Find-Conflicts)
+    $red = @($cf | Where-Object { $_.Level -eq 'red' })
+    if ($red.Count) {
+        [void]$it.Add((New-SetupItem 'conf' 'red' 'sys' "Другие обходы или их следы: $($red.Count)" ((@($red | ForEach-Object { $_.Title }) | Select-Object -First 3) -join '; ') -Fix { param($d) Stop-Bypass; foreach ($x in $d) { Fix-One $x } } -Data $red))
+    }
+    $nf = @($cf | Where-Object { $_.Kind -eq 'netsvc' })
+    if ($nf.Count) {
+        [void]$it.Add((New-SetupItem 'netsvc' 'yellow' 'sys' ("Сетевые фильтры: " + (@($nf | ForEach-Object { $_.Title -replace '^Сетевой фильтр: ', '' }) -join ', ')) 'известны тем, что ломают обход и интернет вместе с ним - выключу их службы' -Fix { param($d) foreach ($x in $d) { Fix-One $x } } -Data $nf))
+    }
+    try { $pref = Get-MpPreference -ErrorAction Stop } catch { $pref = $null }
+    if ($pref) {
+        if ((@($pref.ExclusionPath) -notcontains $Root) -or (@($pref.ExclusionProcess) -notcontains $Winws)) {
+            [void]$it.Add((New-SetupItem 'defx' 'red' 'sys' 'Папка Proryv не в исключениях Защитника Windows' 'Защитник часто ошибочно удаляет драйвер WinDivert' -Fix {
+                Add-MpPreference -ExclusionPath $Root -ErrorAction Stop
+                Add-MpPreference -ExclusionProcess $Winws -ErrorAction SilentlyContinue }))
+        }
+        $th = @(Get-OurThreats $pref)
+        if ($th.Count) {
+            [void]$it.Add((New-SetupItem 'threat' 'red' 'sys' "Защитник заблокировал файлы Proryv: $($th.Count)" 'это ложная тревога на WinDivert и winws - разрешу их' -Fix { param($d) foreach ($t in $d) { Add-MpPreference -ThreatIDDefaultAction_Ids $t.ThreatID -ThreatIDDefaultAction_Actions Allow -ErrorAction Stop } } -Data $th))
+        }
+    }
+    if (-not (Test-Firewall)) {
+        [void]$it.Add((New-SetupItem 'fw' 'yellow' 'sys' 'Нет разрешения для winws в брандмауэре Windows' 'чтобы брандмауэр никогда его не блокировал' -Fix { Set-Firewall }))
+    }
+    $bl = @(Get-Blocked)
+    if ($bl.Count) {
+        [void]$it.Add((New-SetupItem 'unblock' 'yellow' 'sys' "Файлы помечены как скачанные из интернета: $($bl.Count)" 'из-за этой метки Windows может не давать их запускать' -Fix { Get-ChildItem -LiteralPath $Root -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue }))
+    }
+    if ($flags['ts'] -ne '1') {
+        [void]$it.Add((New-SetupItem 'ts' 'yellow' 'sys' 'Не включены метки времени TCP' 'нужны стратегиям с меткой ts' -Fix {
+            & netsh.exe interface tcp set global timestamps=enabled 2>&1 | Out-Null
+            Set-SetupFlag 'ts' '1' }))
+    }
+    $miss = @($GameDomains | Where-Object { -not (Test-InList $_ $ListGen) })
+    if ($miss.Count) {
+        [void]$it.Add((New-SetupItem 'games' 'yellow' 'sys' "В списке обхода нет сайтов игр: $($miss -join ', ')" 'Roblox и сообщество Steam блокируют - добавлю их в lists\list-general.txt' -Fix { param($d) Add-LineTo $ListGen '# --- Игры (добавлено Proryv) ---'; foreach ($x in $d) { Add-LineTo $ListGen $x } } -Data $miss))
+    }
+    if (-not (Test-DnsOk)) {
+        $cur = (Get-DnsList) -join ', '; if (-not $cur) { $cur = 'автоматически' }
+        [void]$it.Add((New-SetupItem 'dns' 'yellow' 'net' "DNS Windows: $cur" 'провайдер может подменять адреса сайтов - поставлю 1.1.1.1 и 8.8.8.8 с шифрованием' -Fix { Set-ProryvDns }))
+    }
+    $bw = @(Get-Browsers | Where-Object { -not (Test-BrowserPolicy $_) })
+    if ($bw.Count) {
+        [void]$it.Add((New-SetupItem 'browser' 'yellow' 'net' ("Браузеры: " + (@($bw | ForEach-Object { $_.Name }) -join ', ') + " - включены Безопасный DNS и QUIC") 'выключу их, иначе не работают превью YouTube. В браузере появится надпись «Управляется организацией» - это нормально' -Fix { param($d) foreach ($x in $d) { Set-BrowserPolicy $x } } -Data $bw))
+    }
+    if (Test-SAC) {
+        [void]$it.Add((New-SetupItem 'sac' 'red' 'info' 'Включено «Интеллектуальное управление приложениями»' 'может блокировать winws. Программа выключить его не может - открою настройку, переключите на «Выкл»'))
+    }
+    $av = Get-OtherAV
+    if ($av) {
+        [void]$it.Add((New-SetupItem 'av' 'yellow' 'info' "Сторонний антивирус: $av" "добавьте папку в его исключения вручную - путь скопирован в буфер обмена: $Root"))
+    }
+    return $it
+}
+function Apply-SetupItem($x) {
+    try {
+        & $x.Fix $x.Data | Out-Null
+        W "   [ OK ] $($x.Title)" 'Green'
+        return $true
+    } catch {
+        W "   [ не удалось ] $($x.Title)" 'Red'
+        W "      $($_.Exception.Message)" 'DarkGray'
+        return $false
+    }
+}
+function Do-Setup([switch]$Auto) {
+    Clear-Host
+    W ''; W '  НАСТРОЙКА WINDOWS ДЛЯ PRORYV' 'Cyan'; Line
+    W '  Проверяю антивирус, брандмауэр, службы, другие обходы, DNS и браузеры...' 'DarkGray'
+    $items = @(Get-SetupItems)
+    if (-not $items.Count) {
+        if ($Auto) { return }
+        W ''; W '  [ OK ] Все настроено, ничего мешающего не найдено.' 'Green'
+        Pause-Menu; return
+    }
+    $sig = (@($items | ForEach-Object { $_.Id }) -join ',')
+    if ($Auto -and (Get-SetupFlags)['skip'] -eq $sig) { return }
+    W ''
+    foreach ($x in @($items | Sort-Object @{ Expression = { if ($_.Level -eq 'red') { 0 } else { 1 } } })) {
+        if ($x.Level -eq 'red') { W "   x  $($x.Title)" 'Red' } else { W "   !  $($x.Title)" 'Yellow' }
+        W "      $($x.Hint)" 'DarkGray'
+    }
+    W ''
+    if (@($items | Where-Object { $_.Id -eq 'av' }).Count) { try { Set-Clipboard -Value $Root } catch {} }
+    $was = Test-Running; $done = 0; $declined = $false; $reboot = $false
+    $sys = @($items | Where-Object { $_.Group -eq 'sys' -and $_.Fix })
+    $net = @($items | Where-Object { $_.Group -eq 'net' -and $_.Fix })
+    if ($sys.Count) {
+        if (Ask-YN "Исправить системное автоматически ($($sys.Count) шт.)") {
+            foreach ($x in $sys) { if (Apply-SetupItem $x) { $done++; if ($x.Id -in @('conf','bfe','netsvc')) { $reboot = $true } } }
+        } else { $declined = $true }
+        W ''
+    }
+    if ($net.Count) {
+        if (Ask-YN 'Настроить DNS и браузеры') {
+            foreach ($x in $net) { if (Apply-SetupItem $x) { $done++ } }
+            W '  Браузеры перезапустите, чтобы настройка подхватилась.' 'DarkGray'
+        } else { $declined = $true }
+        W ''
+    }
+    if (@($items | Where-Object { $_.Id -eq 'sac' }).Count) {
+        if (Ask-YN 'Открыть настройку «Интеллектуальное управление приложениями»') {
+            try { Start-Process 'windowsdefender://appbrowser' } catch {}
+            W '  Откройте «Параметры интеллектуального управления приложениями» и выберите «Выкл».' 'White'
+        }
+    }
+    Set-SetupFlag 'skip' $sig
+    if ($declined) { W '  Больше не спрошу, пока что-то не изменится. Вручную - пункт 15.' 'DarkGray' }
+    & ipconfig.exe /flushdns 2>&1 | Out-Null
+    if ($done -and $was) { $st = Get-LastStrategy; if ($st -and (Start-Bypass $st)) { W '  Обход перезапущен с новыми настройками.' 'Green' } }
+    if ($reboot) { W '  Перезагрузите компьютер, чтобы изменения точно вступили в силу.' 'Yellow' }
+    if (-not $Auto -and -not (Test-Installed)) {
+        W ''
+        if (Ask-YN 'Компоненты не скачаны. Скачать сейчас') { [void](Do-Download) }
+    }
     Pause-Menu
 }
 
@@ -463,6 +750,15 @@ function Sync-Location {
 function Run-Strategy($st) {
     W ''; W "  Включаю стратегию $($st.Name)..." 'White'
     if (Start-Bypass $st) {
+        if (-not (Test-Internet)) {
+            Stop-Bypass; & sc.exe stop WinDivert 2>&1 | Out-Null
+            if (Test-Internet) { Show-NetBroken }
+            else {
+                W '  Интернета нет и без обхода - проверьте подключение.' 'Red'
+                [void](Start-Bypass $st)
+            }
+            Pause-Menu; return
+        }
         W '  [ OK ] Обход включен. Он работает в фоне, это окно можно закрыть.' 'Green'
         if (Ask-YN 'Проверить сайты прямо сейчас') {
             W ''
@@ -471,7 +767,8 @@ function Run-Strategy($st) {
             W ''; WN '  Итог: '; Show-Bar (@($rs | Where-Object { $_.Ok }).Count) $rs.Count; W ''
         }
     } else {
-        W '  [ ОШИБКА ] winws не запустился. Откройте пункт 11 - Диагностика.' 'Red'
+        W '  [ ОШИБКА ] winws не запустился.' 'Red'
+        Show-Probe (Probe-Winws $st)
     }
     Pause-Menu
 }
@@ -517,7 +814,7 @@ function Do-Stop {
     W ''
     if (Test-Running) { W '  [ ОШИБКА ] Не удалось остановить. Перезагрузите компьютер.' 'Red' }
     else { W '  [ OK ] Обход выключен.' 'Green' }
-    if (Get-AutoTask) { W '  Автозапуск включен: после перезагрузки обход включится снова (выключить - пункт 9).' 'DarkGray' }
+    if ((Get-AutoText) -eq 'вкл') { W '  Автозапуск включен: после перезагрузки обход включится снова (выключить - пункт 9).' 'DarkGray' }
     Pause-Menu
 }
 
@@ -557,9 +854,9 @@ function Do-AutoTest {
     Stop-Bypass
     W '  Шаг 1. Работает ли интернет вообще:' 'White'
     $c = @(Invoke-Checks @([pscustomobject]@{ Id = 'CTRL'; Name = 'ya.ru (контроль)'; Url = 'https://ya.ru/'; Min = 1000 }))[0]
-if (-not $c.Ok) { $c = @(Invoke-Checks @([pscustomobject]@{ Id = 'CTRL'; Name = 'microsoft.com (контроль)'; Url = 'https://www.microsoft.com/'; Min = 1000 }))[0] }
+    if (-not $c.Ok) { $c = @(Invoke-Checks @([pscustomobject]@{ Id = 'CTRL'; Name = 'microsoft.com (контроль)'; Url = 'https://www.microsoft.com/'; Min = 1000 }))[0] }
     Show-Check $c
-    if (-not $c.Ok) { W ''; W '  ya.ru не открывается - проблема с интернетом, а не с блокировками.' 'Red'; Pause-Menu; return }
+    if (-not $c.Ok) { W ''; W '  Контрольные сайты не открываются - проблема с интернетом, а не с блокировками.' 'Red'; Pause-Menu; return }
 
     W ''; W '  Шаг 2. Как сайты открываются БЕЗ обхода:' 'White'
     $base = @(Invoke-Checks $tests)
@@ -570,14 +867,35 @@ if (-not $c.Ok) { $c = @(Invoke-Checks @([pscustomobject]@{ Id = 'CTRL'; Name = 
     WN '  Обозначения: '; WN 'зеленый' 'Green'; WN ' - сайт открылся, '; WN 'красный' 'Red'; W ' - не открылся'
     W ('  ' + (($tests | ForEach-Object { "$($_.Id) = $($_.Name)" }) -join ',  ')) 'DarkGray'
     W ''
-    $results = @(); $best = $null; $bestSt = $null; $i = 0
+    $results = @(); $best = $null; $bestSt = $null; $i = 0; $startFails = 0; $guarded = $false
     foreach ($st in $sts) {
         $i++
         WN ('  {0,2}. {1,-17} ' -f $i, $st.Name) 'White'
         if (-not (Start-Bypass $st -Test)) {
-            W 'не запустилась (winws не запустился - если так у всех, откройте пункт 11 и окно winws покажет причину)' 'DarkRed'
+            $startFails++
+            W 'не запустилась' 'DarkRed'
             $results += [pscustomobject]@{ Idx = $i; Name = $st.Name; Ok = -1; Tot = $tests.Count; Tags = 'error' }
+            if ($i -eq 2 -and $startFails -eq 2) {
+                $pr = Probe-Winws $st
+                if (-not $pr.Ok -and "$($pr.Text)" -notmatch 'unrecognized|invalid option|unknown option') {
+                    Stop-Bypass
+                    W ''; W '  winws не запускается ни с одной стратегией - дело не в стратегиях, а в компьютере.' 'Red'
+                    Show-Probe $pr
+                    W ''
+                    if (Ask-YN 'Открыть настройку Windows (пункт 15) сейчас') { Do-Setup } else { Pause-Menu }
+                    return
+                }
+            }
             continue
+        }
+        if (-not $guarded) {
+            $guarded = $true
+            if (-not (Test-Internet)) {
+                Stop-Bypass; & sc.exe stop WinDivert 2>&1 | Out-Null
+                W ''
+                Show-NetBroken
+                Pause-Menu; return
+            }
         }
         $rs = @(Invoke-Checks $tests)
         $ok = @($rs | Where-Object { $_.Ok }).Count
@@ -603,7 +921,7 @@ if (-not $c.Ok) { $c = @(Invoke-Checks @([pscustomobject]@{ Id = 'CTRL'; Name = 
         W '  Ни одна стратегия не помогла. Возможные причины:' 'Red'
         W '   - сайт заблокирован по IP-адресу: тут поможет только VPN;' 'White'
         W '   - устарел winws: обновите его через пункт 10;' 'White'
-        W '   - мешает другая программа: пункт 6;' 'White'
+        W '   - мешает другая программа: пункты 15 и 6;' 'White'
         W '   - нужны новые стратегии: сделайте отчет (пункт 11) и пришлите мне со словом "обнови".' 'White'
         Pause-Menu; return
     }
@@ -637,6 +955,8 @@ function Find-Conflicts {
             [void]$L.Add([pscustomobject]@{ Kind = 'svc'; Level = 'red'; Title = "Служба обхода: $($s.Name) ($($s.DisplayName))"; Data = $s.Name })
         } elseif ($s.Name -match $VpnSvcRx -and $s.State -eq 'Running') {
             [void]$L.Add([pscustomobject]@{ Kind = 'vpnsvc'; Level = 'yellow'; Title = "Служба VPN: $($s.DisplayName)"; Data = $s.Name })
+        } elseif ("$($s.Name) $($s.DisplayName)" -match $NetFilterRx -and $s.State -eq 'Running') {
+            [void]$L.Add([pscustomobject]@{ Kind = 'netsvc'; Level = 'yellow'; Title = "Сетевой фильтр: $($s.DisplayName)"; Data = $s.Name })
         }
     }
     foreach ($d in @(Get-CimInstance Win32_SystemDriver -ErrorAction SilentlyContinue)) {
@@ -687,6 +1007,7 @@ function Fix-One($x) {
             'vpnproc' { Stop-Process -Id $x.Data -Force -ErrorAction Stop }
             'svc'     { Stop-Service -Name $x.Data -Force -ErrorAction SilentlyContinue; Set-Service -Name $x.Data -StartupType Disabled -ErrorAction Stop }
             'vpnsvc'  { Stop-Service -Name $x.Data -Force -ErrorAction Stop }
+            'netsvc'  { Stop-Service -Name $x.Data -Force -ErrorAction SilentlyContinue; Set-Service -Name $x.Data -StartupType Disabled -ErrorAction Stop }
             'driver'  { & sc.exe stop $x.Data 2>&1 | Out-Null; & sc.exe delete $x.Data 2>&1 | Out-Null }
             'task'    { Stop-ScheduledTask -InputObject $x.Data -ErrorAction SilentlyContinue; Disable-ScheduledTask -InputObject $x.Data -ErrorAction Stop | Out-Null }
             'run'     { Write-Log ("Удалена автозагрузка [{0}] {1} = {2}" -f $x.Data.Key, $x.Data.Name, $x.Data.Value); Remove-ItemProperty -Path $x.Data.Key -Name $x.Data.Name -ErrorAction Stop }
@@ -700,7 +1021,7 @@ function Fix-One($x) {
 function Do-Conflicts {
     Clear-Host
     W ''; W '  ПОИСК ПОМЕХ' 'Cyan'; Line
-    W '  Ищу другие обходы, их службы и автозапуск, чужой драйвер, VPN, прокси, записи в hosts...' 'White'
+    W '  Ищу другие обходы, их службы и автозапуск, чужой драйвер, VPN, прокси, сетевые фильтры, записи в hosts...' 'White'
     $was = Test-Running
     $c = @(Find-Conflicts)
     $red = @($c | Where-Object { $_.Level -eq 'red' })
@@ -720,7 +1041,7 @@ function Do-Conflicts {
         Stop-Bypass
         foreach ($x in $red) { Fix-One $x; if ($x.Kind -eq 'driver') { $drv = $true } }
     }
-    if ($yel.Count -and (Ask-YN 'Выключить желтое тоже (VPN и прокси)')) { foreach ($x in $yel) { Fix-One $x } }
+    if ($yel.Count -and (Ask-YN 'Выключить желтое тоже (VPN, прокси, сетевые фильтры)')) { foreach ($x in $yel) { Fix-One $x } }
     & ipconfig.exe /flushdns 2>&1 | Out-Null
     if ($was -and -not (Test-Running)) {
         $st = Get-LastStrategy
@@ -745,7 +1066,7 @@ function Do-CheckSite {
     W ''
     try { [void][Net.Dns]::GetHostAddresses($hn) } catch {
         W "  [ НЕТ ] Адрес $hn не найден (ошибка DNS)." 'Red'
-        W '  Проверьте написание. Если адрес верный - провайдер подменяет DNS: выключите в браузере Безопасный DNS, а в Windows поставьте DNS 1.1.1.1 с шифрованием (см. памятку).' 'Yellow'
+        W '  Проверьте написание. Если адрес верный - провайдер подменяет DNS: пункт 15 настроит DNS 1.1.1.1 с шифрованием.' 'Yellow'
         Pause-Menu; return
     }
     $t = [pscustomobject]@{ Id = 'SITE'; Name = $hn; Url = $u.AbsoluteUri; Min = 1 }
@@ -754,7 +1075,7 @@ function Do-CheckSite {
     W ''
     if ($r.Ok) {
         W '  Сайт открывается.' 'Green'
-        W '  Если в браузере не открывается - отключите в нем QUIC и выключите в браузере Безопасный DNS, а в Windows поставьте DNS 1.1.1.1 с шифрованием (см. памятку).' 'DarkGray'
+        W '  Если в браузере не открывается - выключите в браузере QUIC и Безопасный DNS (это делает пункт 15).' 'DarkGray'
         Pause-Menu; return
     }
     if (-not (Test-Tcp $hn)) {
@@ -802,7 +1123,8 @@ function Do-Mode {
 }
 function Do-Autostart {
     W ''
-    if (Get-AutoTask) {
+    if (Test-Path -LiteralPath $PauseFile) { W '  Сейчас пауза (пункт 14). Сначала снимите ее пунктом 14.' 'Yellow'; Pause-Menu; return }
+    if ((Get-AutoText) -eq 'вкл') {
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
         W '  Автозапуск выключен. Обход работает до перезагрузки или пункта 3.' 'Yellow'
     } else {
@@ -821,13 +1143,13 @@ function Do-Diag {
     $bad = 0
     foreach ($f in $Need) {
         if (Test-Path -LiteralPath (Join-Path $Bin $f)) { W "   [ OK ] bin\$f" 'Green' }
-        else { W "   [ !! ] нет bin\$f - пункт 10; если файл пропадает снова, его удаляет антивирус" 'Red'; $bad++ }
+        else { W "   [ !! ] нет bin\$f - пункт 15, потом пункт 10" 'Red'; $bad++ }
     }
     if (Get-Command curl.exe -ErrorAction SilentlyContinue) { W '   [ OK ] curl есть' 'Green' } else { W '   [ !! ] нет curl - нужна Windows 10 версии 1803 или новее' 'Red'; $bad++ }
     $os = [Environment]::OSVersion.Version
     if ($os.Build -ge 17134) { W "   [ OK ] Windows, сборка $($os.Build)" 'Green' } else { W "   [ !! ] Слишком старая Windows (сборка $($os.Build))" 'Red'; $bad++ }
     if ([Environment]::Is64BitOperatingSystem) { W '   [ OK ] 64-битная система' 'Green' } else { W '   [ !! ] 32-битная Windows не поддерживается' 'Red'; $bad++ }
-if ((Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1).Architecture -eq 12) { W '   [ !! ] Процессор ARM (Snapdragon): драйвер WinDivert на нем не работает, нужен VPN' 'Red'; $bad++ }
+    if ((Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1).Architecture -eq 12) { W '   [ !! ] Процессор ARM (Snapdragon): драйвер WinDivert на нем не работает, нужен VPN' 'Red'; $bad++ }
     if ($Root -match '[%!]') { W "   [ !! ] В названии папки есть символ % или ! - переименуйте папку: $Root" 'Red'; $bad++ }
     elseif ($WRoot -ne $Root) { W "   [ OK ] Путь к папке: $Root" 'Green'; W "          для winws используется короткий путь: $WRoot" 'DarkGray' }
     elseif ($Root -match '[^\x00-\x7F]') {
@@ -835,11 +1157,25 @@ if ((Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Obje
         W '          Если обход не запускается - переименуйте папку латиницей.' 'DarkGray'
     }
     else { W "   [ OK ] Путь к папке: $Root" 'Green' }
+    $defText = 'не используется'
     try {
         $pref = Get-MpPreference -ErrorAction Stop
-        if (@($pref.ExclusionPath) -contains $Root) { W '   [ OK ] Папка в исключениях Защитника' 'Green' }
-        else { W '   [ ?? ] Папка не в исключениях Защитника Windows' 'Yellow' }
-    } catch { W '   [ -- ] Защитник не используется: добавьте папку в исключения вашего антивируса' 'DarkGray' }
+        if (@($pref.ExclusionPath) -contains $Root) { W '   [ OK ] Папка в исключениях Защитника' 'Green'; $defText = 'исключение есть' }
+        else { W '   [ ?? ] Папка не в исключениях Защитника Windows - пункт 15' 'Yellow'; $defText = 'исключения НЕТ' }
+        $th = @(Get-OurThreats $pref)
+        if ($th.Count) { W "   [ !! ] Защитник блокировал файлы Proryv ($($th.Count)) - пункт 15" 'Red'; $bad++; $defText += ", блокировок: $($th.Count)" }
+    } catch { W '   [ -- ] Защитник не используется' 'DarkGray' }
+    $av = Get-OtherAV
+    if ($av) { W "   [ ?? ] Сторонний антивирус: $av - добавьте папку в его исключения" 'Yellow' }
+    if (Test-BFE) { W '   [ OK ] Служба базовой фильтрации (BFE) работает' 'Green' } else { W '   [ !! ] Служба BFE выключена - пункт 15' 'Red'; $bad++ }
+    if (Test-SAC) { W '   [ ?? ] Включено «Интеллектуальное управление приложениями» - может блокировать winws' 'Yellow' }
+    if (Test-HVCI) { W '   [ i  ] Целостность памяти включена (обычно не мешает)' 'DarkGray' }
+    if (Test-Firewall) { W '   [ OK ] Разрешение в брандмауэре есть' 'Green' } else { W '   [ ?? ] Нет разрешения в брандмауэре - пункт 15' 'Yellow' }
+    $cf = @(Find-Conflicts)
+    foreach ($x in @($cf | Where-Object { $_.Level -eq 'red' })) { W "   [ !! ] $($x.Title) - пункт 6" 'Red'; $bad++ }
+    foreach ($x in @($cf | Where-Object { $_.Kind -eq 'netsvc' })) { W "   [ ?? ] $($x.Title) - пункт 15" 'Yellow' }
+    $dns = (Get-DnsList) -join ', '
+    if (Test-DnsOk) { W "   [ OK ] DNS: $dns" 'Green' } else { W "   [ ?? ] DNS: $dns - пункт 15 поставит 1.1.1.1 с шифрованием" 'Yellow' }
     foreach ($lf in @($ListGen, $ListExc, $TestsFile, $StratFile)) {
         if (-not (Test-Path -LiteralPath $lf)) { W "   [ !! ] нет файла $lf" 'Red'; $bad++ }
     }
@@ -848,29 +1184,45 @@ if ((Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Obje
         $ex = "$(@($tk.Actions)[0].Execute)".Trim().Trim('"')
         if ($ex -eq $Winws) { W '   [ OK ] Автозапуск смотрит на эту папку' 'Green' }
         else { W "   [ !! ] Автозапуск смотрит на другую папку: $ex - перезапустите START.bat" 'Red'; $bad++ }
+        if ("$($tk.State)" -eq 'Disabled' -and -not (Test-Path -LiteralPath $PauseFile)) { W '   [ ?? ] Автозапуск приостановлен (обход ломал интернет) - выберите стратегию заново' 'Yellow' }
     }
     if (Test-Running) { W '   [ OK ] Обход сейчас работает' 'Green' } else { W '   [ -- ] Обход сейчас выключен' 'DarkGray' }
-    $f = @(Get-QuickForeign)
-    if ($f.Count) { W ("   [ !! ] Мешают: " + ($f -join ', ') + ' - пункт 6') 'Red'; $bad++ } else { W '   [ OK ] Чужих обходов не запущено' 'Green' }
     if (Test-Path -LiteralPath $Winws) { W ("   [ i  ] winws от " + (Get-Item -LiteralPath $Winws).LastWriteTime.ToString('dd.MM.yyyy')) 'DarkGray' }
     W ''
-    if ($bad -eq 0) { W '  Проблем не найдено.' 'Green' } else { W "  Найдено проблем: $bad. Исправьте красные пункты." 'Red' }
-    W ''
-    if ((Test-Installed) -and (Ask-YN 'Запустить winws в отдельном окне, чтобы увидеть его сообщения')) {
-        $st = Get-LastStrategy
-        if (-not $st) { $st = @(Get-Strategies)[0] }
+    $probe = 'не проверялся'; $net = 'не проверялся'
+    if (Test-Installed) {
+        W '  Пробный запуск winws (около 10 секунд)...' 'White'
+        $st = Get-LastStrategy; if (-not $st) { $st = @(Get-Strategies)[0] }
+        $was = Test-Running
         Stop-Bypass
-        Start-Process -FilePath 'cmd.exe' -WorkingDirectory $WBin -ArgumentList ('/k ""' + $Winws + '" ' + (Build-Args $st) + '"')
-        W '  Открылось окно winws. Если там есть текст ошибки - скопируйте его мне.' 'White'
-        W '  Если ошибок нет и окно просто висит - winws работает нормально.' 'DarkGray'
-        W '  Закройте то окно, когда посмотрите, и включите обход снова (пункт 2).' 'Yellow'
+        $pr = Probe-Winws $st
+        if ($pr.Ok) {
+            W '   [ OK ] winws запускается и работает' 'Green'; $probe = 'OK'
+            if (Start-Bypass $st -Test) {
+                if (Test-Internet) { W '   [ OK ] Интернет с включенным обходом работает' 'Green'; $net = 'да' }
+                else { $net = 'НЕТ'; $bad++; Stop-Bypass; & sc.exe stop WinDivert 2>&1 | Out-Null; Show-NetBroken; $was = $false }
+            }
+        } else {
+            $bad++
+            $ls = @("$($pr.Text)" -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 6)
+            if (-not $ls.Count) { $ls = @("без сообщения, код выхода $($pr.Code)") }
+            $probe = 'ОШИБКА: ' + ($ls -join ' / ')
+            W '   [ !! ] winws не запускается.' 'Red'
+            Show-Probe $pr
+        }
+        if ($was) {
+            $last = Get-LastStrategy
+            if ($last) { [void](Start-Bypass $last) } else { [void](Start-Bypass $st -Test) }
+        } elseif ($net -eq 'да') { Stop-Bypass }
         W ''
     }
+    if ($bad -eq 0) { W '  Проблем не найдено.' 'Green' } else { W "  Найдено проблем: $bad. Исправьте красные пункты." 'Red' }
+    W ''
     W '  Делаю отчет (проверяю сайты)...' 'White'
     $os2 = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
     $rs = @(Invoke-Checks @(Get-Tests))
     $rep = @()
-    $rep += 'PRORYV 2.6.1 - отчет'
+    $rep += 'PRORYV 2.7 - отчет'
     $rep += "Версия стратегий: $(Get-Version)"
     $rep += "Дата: $(Get-Date -Format 'dd.MM.yyyy HH:mm')"
     $rep += "Windows: $($os2.Caption) $($os2.Version)"
@@ -878,9 +1230,19 @@ if ((Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Obje
     $rep += "Обход включен: $(if (Test-Running) { 'да' } else { 'нет' })"
     $rep += "Последняя стратегия: $(Get-FirstLine $LastFile)"
     $rep += "Режим: $(Get-Mode)"
-    $rep += "Автозапуск: $(if (Get-AutoTask) { 'вкл' } else { 'выкл' })"
+    $rep += "Автозапуск: $(Get-AutoText)"
     $rep += "Помехи: $(@(Get-QuickForeign) -join ', ')"
     $rep += 'Файлы: ' + (($Need | ForEach-Object { if (Test-Path -LiteralPath (Join-Path $Bin $_)) { "$_=ok" } else { "$_=НЕТ" } }) -join ', ')
+    $rep += "Пробный запуск winws: $probe"
+    $rep += "Интернет с включенным обходом: $net"
+    $rep += "Служба BFE: $(if (Test-BFE) { 'работает' } else { 'ВЫКЛЮЧЕНА' })"
+    $rep += "Интеллектуальное управление приложениями: $(if (Test-SAC) { 'вкл' } else { 'выкл' })"
+    $rep += "Целостность памяти: $(if (Test-HVCI) { 'вкл' } else { 'выкл' })"
+    $rep += "Защитник: $defText"
+    $rep += "Сторонний антивирус: $av"
+    $rep += "Брандмауэр: $(if (Test-Firewall) { 'разрешение есть' } else { 'разрешения нет' })"
+    $rep += "Другие обходы и фильтры: $(@($cf | Where-Object { $_.Level -ne 'info' } | ForEach-Object { $_.Title }) -join '; ')"
+    $rep += "DNS: $dns"
     $rep += ''
     $rep += '--- Проверка сайтов сейчас ---'
     foreach ($r in $rs) { $rep += ("{0} {1}: код {2}, {3} байт, {4:N1} с" -f $(if ($r.Ok) { 'OK ' } else { 'НЕТ' }), $r.Test.Id, $r.Code, $r.Size, $r.Time) }
@@ -1083,13 +1445,20 @@ if ($missing.Count) {
     W '  Проверьте, что папка lists и файл strategies.txt лежат рядом с START.bat.' 'Yellow'
     Pause-Menu; exit 0
 }
-Ensure-Defender
+if (-not (Test-Path -LiteralPath $PauseFile)) { Do-Setup -Auto }
 if (-not (Test-Installed)) {
     Clear-Host
     W ''; W '  Компоненты обхода еще не скачаны (около 100 МБ с официального GitHub zapret).' 'Yellow'
     if (Ask-YN 'Скачать сейчас') { [void](Do-Download); Pause-Menu }
 }
 Sync-Location
+if ((Test-Running) -and -not (Test-Path -LiteralPath $PauseFile)) {
+    if (-not (Test-Internet)) {
+        Stop-Bypass; & sc.exe stop WinDivert 2>&1 | Out-Null
+        if (Test-Internet) { Clear-Host; Show-NetBroken; Pause-Menu }
+        else { $st0 = Get-LastStrategy; if ($st0) { [void](Start-Bypass $st0) } }
+    }
+}
 while ($true) {
     Show-Header
     Show-Menu
@@ -1110,6 +1479,7 @@ while ($true) {
         '12' { Do-YtFix }
         '13' { Do-Speed }
         '14' { Do-Pause }
+        '15' { Do-Setup }
         '0'  { exit 0 }
     }
 }
